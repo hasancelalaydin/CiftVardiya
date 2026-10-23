@@ -78,10 +78,15 @@ namespace Kurye
             var rot = Quaternion.Euler(0, yaw, 0);
             var bm = Matrix4x4.TRS(mid + Vector3.up * 0.04f, rot, Vector3.one);
             batch[mBumpStripes].Box(bm, new Vector3(hw * 2 - 0.6f, 0.08f, 0.7f), new Vector2(1f / (hw * 2), 1));
-            var go = new GameObject("Kasis");
+            // tetik bölgesi: motor kasise duvar gibi çarpmasın (eskiden yan yüzüne çarpıp ağır hasar alıyordu);
+            // sarsıntı ve hız cezası ScooterController'da, hasar en fazla %5
+            var go = new GameObject(SpeedBump.Name);
             go.transform.SetParent(roadColliders, false);
-            go.transform.SetPositionAndRotation(CityTerrain.OnGround(mid, 0.04f), rot);
-            go.AddComponent<BoxCollider>().size = new Vector3(hw * 2 - 0.6f, 0.08f, 0.7f);
+            go.transform.SetPositionAndRotation(CityTerrain.OnGround(mid, 0.5f), rot);
+            var bc = go.AddComponent<BoxCollider>();
+            bc.size = new Vector3(hw * 2 - 0.6f, 1f, 0.9f);
+            bc.isTrigger = true;
+            go.AddComponent<SpeedBump>();
             // iki şeride "OKUL" yazısı (sürücüye doğru okunur)
             foreach (int sgn in new[] { 1, -1 })
             {
@@ -117,12 +122,28 @@ namespace Kurye
             }
             Water(x0, beach, waterY, waterY);
             Water(beach, x1, waterY, -0.22f);
-            // taş duvarlar (iki kıyı) ve üst kenar taşları
+            // taş duvarlar (iki kıyı) ve üst kenar taşları. Köprülerde (cadde geçişleri) duvar yol yüzeyinin altında kalır,
+            // kenar taşı çizilmez: eskiden boydan boya uzanıp yolun üstünde iki şerit gibi görünüyordu.
+            var spans = new List<(float a, float b, bool road)>();
+            float cur = x0;
+            for (int i = 0; i <= bx; i++)
+            {
+                float ra = i * pitch - RoadWidth / 2, rb = i * pitch + RoadWidth / 2;
+                if (ra > cur) spans.Add((cur, ra, false));
+                spans.Add((ra, rb, true));
+                cur = rb;
+            }
+            if (x1 > cur) spans.Add((cur, x1, false));
             foreach (float sgn in new[] { -1f, 1f })
             {
                 float wz = zc + sgn * (h - wall / 2);
-                batch[mStone].Box(Matrix4x4.Translate(new Vector3((x0 + x1) / 2, (floorY + top) / 2, wz)), new Vector3(x1 - x0, top - floorY, wall), new Vector2(0.5f, 1f));
-                batch[mConcrete].Box(Matrix4x4.Translate(new Vector3((x0 + x1) / 2, top + 0.04f, zc + sgn * (h - 0.25f))), new Vector3(x1 - x0, 0.08f, 0.6f), Vector2.one);
+                foreach (var (a, b, road) in spans)
+                {
+                    float wt = road ? -0.03f : top;
+                    batch[mStone].Box(Matrix4x4.Translate(new Vector3((a + b) / 2, (floorY + wt) / 2, wz)), new Vector3(b - a, wt - floorY, wall), new Vector2(0.5f, 1f));
+                    if (!road)
+                        batch[mConcrete].Box(Matrix4x4.Translate(new Vector3((a + b) / 2, top + 0.04f, zc + sgn * (h - 0.25f))), new Vector3(b - a, 0.08f, 0.6f), Vector2.one);
+                }
             }
 
             // köprüler: her dikey caddede
@@ -497,20 +518,23 @@ namespace Kurye
         {
             float cx = ctx.c.x;
             var bulbs = mLampBulb;
-            for (int k = 0; k < 4; k++)
+            // ipler sadece iki yanında bina olan kısımda (bloğun cadde tarafındaki bina sıraları, |dz| 11..23):
+            // eskiden avlunun üstünden de geçiyordu ve ampuller havada asılı duruyordu
+            float[] rows = { -19.5f, -13f, 13f, 19.5f };
+            for (int k = 0; k < rows.Length; k++)
             {
-                float z = ctx.c.z - 19f + k * 12.5f;
+                float z = ctx.c.z + rows[k];
                 float y = 5.2f + (k % 2) * 0.4f;
                 // ip ve ampuller
-                ctx.batch[mDark].Box(Matrix4x4.Translate(new Vector3(cx, y, z)), new Vector3(AlleyWidth + 1f, 0.025f, 0.025f), Vector2.one);
+                ctx.batch[mDark].Box(Matrix4x4.Translate(new Vector3(cx, y, z)), new Vector3(AlleyWidth + 2f, 0.025f, 0.025f), Vector2.one);
                 for (int b = 0; b < 6; b++)
                     ctx.batch[bulbs].Box(Matrix4x4.Translate(new Vector3(cx - AlleyWidth / 2 + 0.4f + b * (AlleyWidth - 0.8f) / 5f, y - 0.12f, z)), new Vector3(0.12f, 0.16f, 0.12f), Vector2.one);
-                if (k % 2 == 0) data.lampHeads.Add(CityTerrain.OnGround(new Vector3(cx, 0, z), y - 0.4f));
-                // çamaşır ipi
-                if (Chance(0.6f))
+                if (k == 1 || k == 2) data.lampHeads.Add(CityTerrain.OnGround(new Vector3(cx, 0, z), y - 0.4f));
+                // çamaşır ipi (iki ip sırasının arasında)
+                if ((k == 0 || k == 3) && Chance(0.7f))
                 {
-                    float wz = z + 6f, wy = 6.8f;
-                    ctx.batch[mWhite].Box(Matrix4x4.Translate(new Vector3(cx, wy, wz)), new Vector3(AlleyWidth + 1f, 0.02f, 0.02f), Vector2.one);
+                    float wz = z + (k == 0 ? 3.2f : -3.2f), wy = 6.8f;
+                    ctx.batch[mWhite].Box(Matrix4x4.Translate(new Vector3(cx, wy, wz)), new Vector3(AlleyWidth + 2f, 0.02f, 0.02f), Vector2.one);
                     for (int c = 0; c < 4; c++)
                     {
                         var cm = Mats.Lit(Builders.ClothColors[rnd.Next(Builders.ClothColors.Length)]);
@@ -674,6 +698,12 @@ namespace Kurye
             }
             batch.Flush(br, "Durak");
         }
+    }
+
+    /// <summary>Kasis tetik bölgesi (işaret bileşeni). Etkisi <see cref="ScooterController"/> içinde.</summary>
+    public class SpeedBump : MonoBehaviour
+    {
+        public const string Name = "Kasis";
     }
 
     /// <summary>Nesneyi yavaşça döndürür, ara sıra yön değiştirir (inşaat vinci).</summary>

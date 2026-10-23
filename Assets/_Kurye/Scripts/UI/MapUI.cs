@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace Kurye
@@ -173,6 +174,8 @@ namespace Kurye
         public static readonly Color Depot = Mats.Hex("5b2d91");
         public static readonly Color ShadyDrop = Mats.Hex("ff3b5c");
         public static readonly Color Police = Mats.Hex("6f8cff");
+        public static readonly Color Station = Mats.Hex("1d3f8f");
+        public static readonly Color Waypoint = Mats.Hex("ffd43b");
     }
 
     /// <summary>Sol alttaki yuvarlak, oyuncuyla dönen mini harita.</summary>
@@ -235,7 +238,7 @@ namespace Kurye
             // rota
             route.Begin();
             var pts = gm.gps.Points;
-            var routeColor = gm.gps.IsShady ? Mats.Hex("c06bff") : Mats.Hex("3fa9ff");
+            var routeColor = gm.gps.IsWaypoint ? MapColors.Waypoint : gm.gps.IsShady ? Mats.Hex("c06bff") : Mats.Hex("3fa9ff");
             for (int i = 1; i < pts.Count; i++)
             {
                 Vector2 a = Local(pts[i - 1], p, ppm), b = Local(pts[i], p, ppm);
@@ -278,6 +281,8 @@ namespace Kurye
             // tamirci: motor hasarlıyken kenarda da görünür
             foreach (var mc in gm.city.mechanics) Badge(mc.position, Icons.Wrench(), MapColors.Mechanic, 18, gm.player.Health < 30f);
             if (gm.city.home != null) Badge(gm.city.home.position, Icons.Home(), MapColors.Home, 20, true);
+            if (gm.city.policeStation != null) Badge(gm.city.policeStation.entrance, Icons.Shield(), MapColors.Station, 17, false);
+            if (gm.Waypoint != null) Badge(gm.Waypoint.position, Icons.Flag(), Mats.Hex("d9a400"), 20, true);
             if (gm.city.gasStation != null) Badge(gm.city.gasStation.position, Icons.Fuel(), MapColors.Gas, 18, gm.profile.fuel < gm.mods.tankLiters * 0.2f);
             foreach (var car in gm.police.Cars)
                 if (car != null) Icon(car.transform.position, (Time.time * 4f) % 2 < 1 ? Mats.Hex("ff3b3b") : MapColors.Police, 11, false);
@@ -318,7 +323,8 @@ namespace Kurye
             var img = UIKit.Rect(frame.transform, "Harita").Place(new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(Size, Size));
             var raw = img.gameObject.AddComponent<RawImage>();
             raw.texture = MapTexture.Texture;
-            raw.raycastTarget = false;
+            raw.raycastTarget = true;
+            img.gameObject.AddComponent<MapClick>().Init(gm, img, Size);
             mapRect = img;
             route = new IconPool(UIKit.Rect(img, "Rota"));
             icons = new IconPool(UIKit.Rect(img, "Ikonlar"));
@@ -349,8 +355,10 @@ namespace Kurye
             Row("Gece: Depo", MapColors.Depot, Icons.Ghost());
             Row("Gece: Teslim", MapColors.ShadyDrop);
             Row("Polis", MapColors.Police);
-            var hint = UIKit.Text(list, "Ipucu", "Mahalleler: Çarşı (merkez), Lale (güneybatı), Sanayi (kuzeybatı), Bağlar tepesi (kuzeydoğu), Liman (güneydoğu), Çınarlı.\nDere güneyden geçer; köprülerden karşıya geç.\n\n[M] veya [ESC] ile kapat", 19, UIKit.Soft);
-            UIKit.Height(hint, 190);
+            Row("Karakol", MapColors.Station, Icons.Shield());
+            Row("İşaret: sol tık koy, sağ tık kaldır", Mats.Hex("d9a400"), Icons.Flag());
+            var hint = UIKit.Text(list, "Ipucu", "Mahalleler: Çarşı (merkez), Lale (güneybatı), Sanayi (kuzeybatı), Bağlar tepesi (kuzeydoğu), Sahil (doğu: plaj, yüksek binalar), Liman (güneydoğu), Çınarlı.\nHaritaya tıkla: GPS işarete rota çizer.\n\n[M] veya [ESC] ile kapat", 18, UIKit.Soft);
+            UIKit.Height(hint, 170);
             root.gameObject.SetActive(false);
         }
 
@@ -369,7 +377,7 @@ namespace Kurye
             for (int i = 1; i < pts.Count; i++)
             {
                 Vector2 a = ToPx(pts[i - 1]), b = ToPx(pts[i]);
-                var seg = route.Get(square, gm.gps.IsShady ? Mats.Hex("c06bff") : Mats.Hex("3fa9ff"), 1);
+                var seg = route.Get(square, gm.gps.IsWaypoint ? MapColors.Waypoint : gm.gps.IsShady ? Mats.Hex("c06bff") : Mats.Hex("3fa9ff"), 1);
                 var d = b - a;
                 seg.rectTransform.anchoredPosition = (a + b) / 2;
                 seg.rectTransform.sizeDelta = new Vector2(d.magnitude + 4, 5);
@@ -391,6 +399,8 @@ namespace Kurye
                 foreach (var d in gm.city.depots) Badge(d.position, Icons.Ghost(), MapColors.Depot, 18);
             if (gm.city.gasStation != null) Badge(gm.city.gasStation.position, Icons.Fuel(), MapColors.Gas, 24);
             if (gm.city.home != null) Badge(gm.city.home.position, Icons.Home(), MapColors.Home, 28);
+            if (gm.city.policeStation != null) Badge(gm.city.policeStation.entrance, Icons.Shield(), MapColors.Station, 24);
+            if (gm.Waypoint != null) Badge(gm.Waypoint.position, Icons.Flag(), Mats.Hex("d9a400"), 32);
             foreach (var car in gm.police.Cars) if (car != null) Icon(car.transform.position, MapColors.Police, 10);
             foreach (var j in gm.jobs.active)
                 Badge(j.Target.position, Icons.Pin(), j.IsShady ? (j.stage == JobStage.ToPickup ? Mats.Hex("9b59ff") : MapColors.ShadyDrop) : (j.stage == JobStage.ToPickup ? MapColors.Restaurant : MapColors.Customer), 30);
@@ -398,6 +408,42 @@ namespace Kurye
             me.rectTransform.anchoredPosition = ToPx(gm.PlayerPos);
             me.rectTransform.localRotation = Quaternion.Euler(0, 0, -gm.PlayerTransform.eulerAngles.y);
             icons.End();
+        }
+    }
+
+    /// <summary>Büyük haritaya sol tık: o noktaya işaret koy (GPS rota çizer). Sağ tık ya da işaretin üstüne tık: kaldır.</summary>
+    public class MapClick : MonoBehaviour, IPointerClickHandler
+    {
+        GameManager gm;
+        RectTransform rect;
+        float size;
+
+        public void Init(GameManager g, RectTransform r, float mapSize)
+        {
+            gm = g;
+            rect = r;
+            size = mapSize;
+        }
+
+        public void OnPointerClick(PointerEventData e)
+        {
+            if (gm == null) return;
+            if (!RectTransformUtility.ScreenPointToLocalPointInRectangle(rect, e.position, e.pressEventCamera, out var local)) return;
+            var uv = local / size + new Vector2(0.5f, 0.5f);
+            var w = MapTexture.World;
+            var world = new Vector3(w.xMin + uv.x * w.width, 0, w.yMin + uv.y * w.height);
+            var b = gm.city.bounds;
+            world.x = Mathf.Clamp(world.x, b.min.x + 20f, b.max.x + 20f);
+            world.z = Mathf.Clamp(world.z, b.min.z + 20f, b.max.z - 20f);
+            bool onPin = gm.Waypoint != null && new Vector2(world.x - gm.Waypoint.position.x, world.z - gm.Waypoint.position.z).magnitude < 25f;
+            if (e.button == PointerEventData.InputButton.Right || onPin)
+            {
+                if (gm.Waypoint != null) GameEvents.RaiseNotice("İşaret kaldırıldı.", NoticeType.Info);
+                gm.ClearWaypoint();
+                return;
+            }
+            gm.SetWaypoint(world);
+            GameEvents.RaiseNotice(gm.jobs.Focus != null ? "İşaret koyuldu (aktif iş bitince GPS işarete gider)." : "İşaret koyuldu: GPS rotayı gösteriyor.", NoticeType.Info);
         }
     }
 }

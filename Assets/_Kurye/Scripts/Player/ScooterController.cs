@@ -52,9 +52,16 @@ namespace Kurye
         float wheelAngle;
         float resetCooldown;
         float lastCrashSound = -10f, lastHorn = -10f;
+        float bumpT = -1f, lastBump = -10f;
+        const float BumpTime = 0.4f;
+        /// <summary>Kasisten geçişte motor hasarı üst sınırı (yüzde).</summary>
+        public const float MaxBumpDamage = 5f;
         EngineAudio engine;
         AudioSource sfx;
         Coroutine starter;
+        /// <summary>Motor itilirken yanında yürüyen kurye (sürücü modeli gizlenir).</summary>
+        PersonRig pusher;
+        bool pusherShown;
 
         Modifiers Mods => GameManager.I != null ? GameManager.I.mods : DefaultMods;
         static readonly Modifiers DefaultMods = new Modifiers();
@@ -128,9 +135,20 @@ namespace Kurye
             var pos = transform.position;
             float slope = CityTerrain.Height(pos + flat * 0.6f) - CityTerrain.Height(pos - flat * 0.6f);
             pitch = Mathf.Lerp(pitch, -Mathf.Atan2(slope, 1.2f) * Mathf.Rad2Deg, Time.deltaTime * 8f);
+            // kasis sarsıntısı: kısa bir zıplama ve burun kalkması
+            float bump = 0f;
+            if (bumpT >= 0f)
+            {
+                bumpT += Time.deltaTime;
+                float u = bumpT / BumpTime;
+                bump = u < 1f ? Mathf.Sin(u * Mathf.PI) * (1f - u * 0.5f) : 0f;
+                if (u >= 1f) bumpT = -1f;
+            }
+            UpdatePusher();
             if (parts != null)
             {
-                parts.model.localRotation = Quaternion.Euler(pitch, 0, lean);
+                parts.model.localPosition = Vector3.up * (bump * 0.09f);
+                parts.model.localRotation = Quaternion.Euler(pitch - bump * 4f, 0, lean);
                 wheelAngle += speed / 0.27f * Mathf.Rad2Deg * Time.deltaTime;
                 parts.wheelRear.localRotation = Quaternion.Euler(wheelAngle, 0, 0);
                 parts.wheelFront.localRotation = Quaternion.Euler(0, SteerInput * 18f * (1 - k * 0.6f), 0) * Quaternion.Euler(wheelAngle, 0, 0);
@@ -347,6 +365,53 @@ namespace Kurye
                 if (Vector3.Dot(transform.forward * Mathf.Sign(speed), n.normalized) < -0.55f)
                     speed = Mathf.MoveTowards(speed, 0, 40f * Time.fixedDeltaTime);
             }
+        }
+
+        /// <summary>
+        /// Kasis: duvar gibi çarpışma yok (tetik bölgesi). Yavaş geçişte sadece hafif sarsıntı; hızlı geçişte
+        /// hız biraz düşer ve motor en fazla %5 hasar alır (eskiden yan yüzüne çarpıp %20-30 gidiyordu).
+        /// </summary>
+        void OnTriggerEnter(Collider other)
+        {
+            if (Parked || other.GetComponent<SpeedBump>() == null) return;
+            if (Time.time - lastBump < 0.6f) return;
+            lastBump = Time.time;
+            float kmh = SpeedKmh;
+            if (kmh < 4f) return;
+            bumpT = 0f;
+            sfx.PlayOneShot(AudioSynth.Crash(), Mathf.Lerp(0.08f, 0.3f, Mathf.Clamp01(kmh / 60f)));
+            if (kmh <= 25f) return;
+            speed *= 0.8f;
+            float dmg = Mathf.Min(MaxBumpDamage, (kmh - 25f) / 5f);
+            var p = Profile;
+            if (p == null || dmg < 0.5f) return;
+            p.scooterHealth = Mathf.Max(0f, p.scooterHealth - dmg);
+            GameEvents.RaiseNotice($"Kasise hızlı girdin! Motor -%{Mathf.CeilToInt(dmg)} (okul önünde yavaşla)", NoticeType.Bad);
+            GameEvents.RaiseStatsChanged();
+        }
+
+        /// <summary>İtme sırasında sürücü motordan iner ve gidonu tutup yanında yürür.</summary>
+        void UpdatePusher()
+        {
+            bool show = Pushing && !Parked && inputEnabled;
+            if (show && pusher == null)
+            {
+                pusher = Builders.Courier(transform, Layers.Player, out var pkg);
+                pkg.gameObject.SetActive(false);
+                pusher.pushing = true;
+                pusher.transform.localPosition = new Vector3(-0.85f, 0f, 0.05f);
+                pusher.transform.localRotation = Quaternion.Euler(0, 10f, 0);
+            }
+            if (show != pusherShown)
+            {
+                pusherShown = show;
+                if (pusher != null) pusher.gameObject.SetActive(show);
+                if (!Parked) parts?.SetRiderVisible(!show);
+            }
+            if (!show || pusher == null) return;
+            float v = Mathf.Abs(speed);
+            if (v > 0.2f) pusher.Walk(v / 1.4f, Time.deltaTime);
+            else pusher.Idle(Time.deltaTime);
         }
 
         public void Teleport(Vector3 pos, float yaw)

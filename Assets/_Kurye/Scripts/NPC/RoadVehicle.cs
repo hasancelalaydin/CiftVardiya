@@ -13,6 +13,8 @@ namespace Kurye
         public float turnRate = 75f;
         public float speed;
         public float length = 4.2f;
+        /// <summary>0: boya göre (büyük araç 2.4 x 3 m, otomobil 1.8 x 1.6 m).</summary>
+        public float width, height;
 
         protected RoadGraph graph;
         protected Rigidbody rb;
@@ -22,6 +24,12 @@ namespace Kurye
         protected int prevNode = -1, curNode = -1;
         protected System.Random rnd;
         protected float desiredSpeed;
+        /// <summary>
+        /// Açıkken araç bina/duvar/direğin içine giremez: bir sonraki konum katı bir şeye değiyorsa durur
+        /// (<see cref="SolidBlocked"/>). Kinematik gövde çarpışmadan geçtiği için kovalayan polis binalardan geçiyordu.
+        /// </summary>
+        protected bool solidGuard;
+        public bool SolidBlocked { get; private set; }
         readonly List<int> nb = new List<int>(6);
         static readonly RaycastHit[] hits = new RaycastHit[6];
 
@@ -33,9 +41,10 @@ namespace Kurye
             rb.isKinematic = true;
             rb.interpolation = RigidbodyInterpolation.Interpolate;
             var box = gameObject.AddComponent<BoxCollider>();
-            float h = length > 6f ? 3f : 1.6f;
+            float h = height > 0f ? height : length > 6f ? 3f : 1.6f;
+            float w = width > 0f ? width : length > 6f ? 2.4f : 1.8f;
             box.center = new Vector3(0, 0.1f + h / 2, 0);
-            box.size = new Vector3(length > 6f ? 2.4f : 1.8f, h, length + 0.1f);
+            box.size = new Vector3(w, h, length + 0.1f);
 
             prevNode = startNode;
             curNode = nextNode;
@@ -134,6 +143,19 @@ namespace Kurye
             float yaw = Mathf.Atan2(fwd.x, fwd.z) * Mathf.Rad2Deg + Mathf.Clamp(angle, -maxTurn, maxTurn);
             var flatRot = Quaternion.Euler(0, yaw, 0);
             var pos = transform.position + flatRot * Vector3.forward * speed * dt;
+            SolidBlocked = false;
+            if (solidGuard && speed > 0.05f)
+            {
+                // gövde yüksekliğinde (kaldırım/kasis değil, bina-duvar-direk) çakışma var mı
+                var probe = pos + Vector3.up * 1.15f + flatRot * Vector3.forward * 0.3f;
+                if (Physics.CheckBox(probe, new Vector3(0.85f, 0.5f, length / 2f), flatRot, 1 << Layers.Default, QueryTriggerInteraction.Ignore))
+                {
+                    SolidBlocked = true;
+                    speed = 0f;
+                    rb.MoveRotation(Quaternion.Euler(0, yaw, 0));
+                    return;
+                }
+            }
             // yokuşta araziye otur, burun eğime uysun
             var f = flatRot * Vector3.forward;
             float half = length * 0.4f;
@@ -165,16 +187,31 @@ namespace Kurye
         }
     }
 
-    /// <summary>Şehirdeki sivil trafik: otomobil, taksi, kamyonet, otobüs, kamyon.</summary>
+    /// <summary>Şehirdeki sivil trafik: otomobil, taksi, motosiklet, kurye motoru, kamyonet, pikap, dolmuş, otobüs, kamyon.</summary>
     public class TrafficManager : MonoBehaviour
     {
-        public int count = 40;
+        public int count = 62;
         readonly List<RoadVehicle> cars = new List<RoadVehicle>();
 
         static readonly Color[] CarColors =
         {
             Mats.Hex("c0392b"), Mats.Hex("2e86c1"), Mats.Hex("f1f1f1"), Mats.Hex("2c3e50"), Mats.Hex("7f8c8d"),
             Mats.Hex("27ae60"), Mats.Hex("8e44ad"), Mats.Hex("d35400"), Mats.Hex("16213e"), Mats.Hex("a8a8a8"), Mats.Hex("4a3b6b")
+        };
+
+        /// <summary>
+        /// Trafik karışımı: otomobil %30, taksi %12, motosiklet %8, kurye motoru %9, kamyonet %8, pikap %7,
+        /// dolmuş %6, otobüs %6, kamyon %9 (toplam 62 araç).
+        /// </summary>
+        static Builders.CarStyle PickStyle(double r) =>
+            r < 0.06 ? Builders.CarStyle.Bus : r < 0.15 ? Builders.CarStyle.Truck : r < 0.21 ? Builders.CarStyle.Minibus
+            : r < 0.29 ? Builders.CarStyle.Van : r < 0.36 ? Builders.CarStyle.Pickup : r < 0.44 ? Builders.CarStyle.Motorbike
+            : r < 0.53 ? Builders.CarStyle.CourierBike : r < 0.65 ? Builders.CarStyle.Taxi : Builders.CarStyle.Sedan;
+
+        /// <summary>Diğer kurye firmalarının çanta/kask renkleri (Paketçi turuncusu yok).</summary>
+        static readonly Color[] CourierColors =
+        {
+            Mats.Hex("d63031"), Mats.Hex("6c3ec1"), Mats.Hex("1f9e5a"), Mats.Hex("e84393"), Mats.Hex("f1c40f"), Mats.Hex("0984e3")
         };
 
         public void Init(CityData city, System.Random rnd)
@@ -187,19 +224,22 @@ namespace Kurye
                 g.Neighbors(a, nb, true);
                 if (nb.Count == 0) { i--; continue; }
                 int b = nb[rnd.Next(nb.Count)];
-                double roll = rnd.NextDouble();
-                var style = roll < 0.08 ? Builders.CarStyle.Bus : roll < 0.16 ? Builders.CarStyle.Truck : roll < 0.28 ? Builders.CarStyle.Van
-                    : roll < 0.43 ? Builders.CarStyle.Taxi : Builders.CarStyle.Sedan;
+                var style = PickStyle(rnd.NextDouble());
                 Color c = style == Builders.CarStyle.Taxi ? Mats.Hex("f4c20d")
                     : style == Builders.CarStyle.Bus ? Mats.Hex("f2f2f2")
+                    : style == Builders.CarStyle.Minibus ? Mats.Hex("f2c94c")
+                    : style == Builders.CarStyle.CourierBike ? CourierColors[rnd.Next(CourierColors.Length)]
                     : CarColors[rnd.Next(CarColors.Length)];
                 var parts = Builders.Car(transform, c, style, Layers.Vehicle);
                 parts.root.gameObject.layer = Layers.Vehicle;
                 var v = parts.root.gameObject.AddComponent<RoadVehicle>();
                 v.length = Builders.CarLength(style);
-                bool big = style == Builders.CarStyle.Bus || style == Builders.CarStyle.Truck;
-                v.cruiseSpeed = (float)(big ? 6.5 + rnd.NextDouble() * 2 : 7.5 + rnd.NextDouble() * 4);
-                v.turnRate = big ? 55f : 75f;
+                v.width = Builders.CarWidth(style);
+                v.height = Builders.CarHeight(style);
+                bool big = style == Builders.CarStyle.Bus || style == Builders.CarStyle.Truck || style == Builders.CarStyle.Minibus;
+                bool bike = Builders.IsBike(style);
+                v.cruiseSpeed = (float)(big ? 6.5 + rnd.NextDouble() * 2 : bike ? 9 + rnd.NextDouble() * 4 : 7.5 + rnd.NextDouble() * 4);
+                v.turnRate = big ? 55f : bike ? 100f : 75f;
                 v.Init(g, a, b, new System.Random(rnd.Next()));
                 cars.Add(v);
             }

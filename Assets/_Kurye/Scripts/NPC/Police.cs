@@ -13,7 +13,7 @@ namespace Kurye
         public float chaseSpeed = 19.5f;
 
         Transform player;
-        float replanTimer;
+        float replanTimer, directCooldown, stuckTime;
         static readonly List<int> routeNodes = new List<int>();
         float flashT;
         AudioSource siren;
@@ -73,6 +73,7 @@ namespace Kurye
         {
             if (mode != Mode.Chase) return;
             mode = Mode.Patrol;
+            solidGuard = false;
             // en yakın kavşaktan devriyeye dön
             ClearWaypoints();
             int a = graph.Nearest(transform.position);
@@ -110,7 +111,19 @@ namespace Kurye
             if (target == null) { StopChase(); return; }
             var pp = target.position;
             float dist = Flat(transform.position, pp);
-            if (dist < 34f && CanSee(pp, 34f))
+            solidGuard = true;
+            directCooldown -= dt;
+            // takıldıysa (bina köşesi, direk): kısa süre doğrudan sürmeyi bırak, yoldan yeniden rota çiz;
+            // uzun süre çıkamazsa en yakın cadde şeridine al
+            if (SolidBlocked)
+            {
+                stuckTime += dt;
+                directCooldown = 3f;
+                if (stuckTime > 0.3f) replanTimer = Mathf.Min(replanTimer, 0f);
+                if (stuckTime > 2.5f) Unstick(pp);
+            }
+            else stuckTime = 0f;
+            if (dist < 34f && directCooldown <= 0f && CanSee(pp, 34f) && PathClear(pp))
             {
                 // doğrudan oyuncuya sür
                 // yaklaşınca oyuncunun hızına in ve ~5 m kala dur (kinematik araç motoru ezip itmesin;
@@ -129,14 +142,49 @@ namespace Kurye
                 var router = graph.Router;
                 router.Route(transform.position, transform.forward, pp, routeNodes, out _, out var goal);
                 foreach (var n in routeNodes) AddWaypoint(graph.Pos(n));
-                AddWaypoint(router.PointOf(goal));
-                AddWaypoint(pp);
+                var gp = router.PointOf(goal);
+                AddWaypoint(gp);
+                // son adım yoldan oyuncuya: araya bina giriyorsa (oyuncu kaldırımda / dükkân içinde) yolda kal
+                if (SegmentClear(gp, pp)) AddWaypoint(pp);
             }
             if (waypoints.Count > 0)
             {
                 Steer(waypoints[0], dt, chaseSpeed);
                 if (Flat(transform.position, waypoints[0]) < 6f) RemoveFirst();
             }
+        }
+
+        /// <summary>Araç genişliğinde doğrudan sürülebilir mi: arada bina, duvar, direk yok.</summary>
+        bool PathClear(Vector3 pp) => SegmentClear(transform.position, pp);
+
+        static bool SegmentClear(Vector3 a, Vector3 b)
+        {
+            var o = a + Vector3.up * 1.15f;
+            var to = b + Vector3.up * 1.15f - o;
+            to.y = Mathf.Clamp(to.y, -0.5f, 0.5f);
+            float d = to.magnitude;
+            if (d < 2.5f) return true;
+            return !Physics.SphereCast(o, 0.95f, to / d, out _, d - 2f, 1 << Layers.Default, QueryTriggerInteraction.Ignore);
+        }
+
+        void Unstick(Vector3 pp)
+        {
+            stuckTime = 0f;
+            var router = graph.Router;
+            var ep = router.Locate(transform.position, transform.forward);
+            var p = router.PointOf(ep);
+            var d = router.DirOf(ep);
+            var toPlayer = pp - p;
+            if (Vector3.Dot(d, toPlayer) < 0) d = -d;
+            var right = Vector3.Cross(Vector3.up, d);
+            var pos = CityTerrain.OnGround(p + right * RoadGraph.LaneOffset);
+            float yaw = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg;
+            transform.SetPositionAndRotation(pos, Quaternion.Euler(0, yaw, 0));
+            rb.position = pos;
+            rb.rotation = transform.rotation;
+            speed = 0f;
+            ClearWaypoints();
+            replanTimer = 0f;
         }
 
         protected override float ObstacleDistance() => mode == Mode.Chase ? 99f : base.ObstacleDistance();

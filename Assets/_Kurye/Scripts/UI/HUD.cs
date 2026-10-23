@@ -295,19 +295,31 @@ namespace Kurye
         void UpdateJob()
         {
             var job = gm.jobs.Focus;
-            jobPanel.gameObject.SetActive(job != null);
-            if (job == null) return;
-            var color = job.IsShady ? (job.stage == JobStage.ToPickup ? UIKit.Shady : Mats.Hex("ff3b5c"))
-                                    : (job.stage == JobStage.ToPickup ? UIKit.Accent : UIKit.Good);
-            jobIcon.color = color;
-            jobTimer.text = DeliveryJob.Time(job.timeLeft);
-            jobTimer.color = job.timeLeft < 0 ? UIKit.Bad : job.timeLeft < 20f && (Time.unscaledTime * 2f) % 2f < 1f ? Mats.Hex("ffcc33") : Color.white;
-            string name = job.stage == JobStage.ToPickup ? job.pickup.name : (job.IsShady ? (job.dropoff.name ?? job.client) : job.client);
-            jobTitle.text = job.StageText + ":  " + name;
+            bool waypoint = job == null && gm.Waypoint != null && gm.gps.HasRoute;
+            jobPanel.gameObject.SetActive(job != null || waypoint);
+            if (job == null && !waypoint) return;
             int dist = Mathf.RoundToInt(gm.gps.Distance);
-            string extra = gm.jobs.active.Count > 1 ? $"   (+{gm.jobs.active.Count - 1} iş)" : "";
-            string cond = job.stage == JobStage.ToDropoff && !job.IsShady ? $"  ·  Paket %{Mathf.RoundToInt(job.condition)}" : "";
-            jobTarget.text = $"{job.Target.Address}  ·  {dist} m{cond}{extra}";
+            if (waypoint)
+            {
+                // haritada koyulan işaret
+                jobIcon.color = Mats.Hex("ffd43b");
+                jobTimer.text = "";
+                jobTitle.text = "İşaret:  haritadaki nokta";
+                jobTarget.text = $"{dist} m  ·  kaldırmak için haritada sağ tık";
+            }
+            else
+            {
+                var color = job.IsShady ? (job.stage == JobStage.ToPickup ? UIKit.Shady : Mats.Hex("ff3b5c"))
+                                        : (job.stage == JobStage.ToPickup ? UIKit.Accent : UIKit.Good);
+                jobIcon.color = color;
+                jobTimer.text = DeliveryJob.Time(job.timeLeft);
+                jobTimer.color = job.timeLeft < 0 ? UIKit.Bad : job.timeLeft < 20f && (Time.unscaledTime * 2f) % 2f < 1f ? Mats.Hex("ffcc33") : Color.white;
+                string name = job.stage == JobStage.ToPickup ? job.pickup.name : (job.IsShady ? (job.dropoff.name ?? job.client) : job.client);
+                jobTitle.text = job.StageText + ":  " + name;
+                string extra = gm.jobs.active.Count > 1 ? $"   (+{gm.jobs.active.Count - 1} iş)" : "";
+                string cond = job.stage == JobStage.ToDropoff && !job.IsShady ? $"  ·  Paket %{Mathf.RoundToInt(job.condition)}" : "";
+                jobTarget.text = $"{job.Target.Address}  ·  {dist} m{cond}{extra}";
+            }
 
             // ok: bir sonraki dönüş noktasına, kameraya göre
             var cam = gm.camRig.transform;

@@ -172,6 +172,13 @@ namespace Kurye
                     yield return CamShot("05c_kurye_kask_arka", hp - at.forward * 1.3f + Vector3.up * 0.25f, hp, 0.3f, 40f);
                 }
                 gm.jobs.Pickup(food);
+                yield return Wait(0.3f);
+                {
+                    // paket tek elde, bacağın yanında
+                    var at = av.transform;
+                    var c0 = at.position + Vector3.up * 0.95f;
+                    yield return CamShot("05d_paket_tek_el", c0 + at.right * 2.3f + at.forward * 0.8f + Vector3.up * 0.3f, c0, 0.3f, 45f);
+                }
                 av.Teleport(gm.courier.BoxStandPoint, gm.player.transform.eulerAngles.y);
                 gm.courier.SetBoxOpen(true);
                 yield return Wait(0.5f);
@@ -227,6 +234,12 @@ namespace Kurye
             GameInput.OverrideBrake = false;
             GameInput.Override = false;
             yield return MeasureFps("sürüş");
+            {
+                gm.player.Stop();
+                var st = gm.player.transform;
+                var bp = st.position + Vector3.up * 1.25f - st.forward * 0.55f;
+                yield return CamShot("07b_canta_logo", bp - st.forward * 2.2f + st.right * 1.1f + Vector3.up * 0.25f, bp, 0.3f, 40f);
+            }
 
             // --- tepe: Bağlar yokuşu
             {
@@ -249,6 +262,39 @@ namespace Kurye
                 yield return CamShot("09_tepe_genel", G(5.5f * g.pitch, 5.2f * g.pitch, 32f), G(7.6f * g.pitch, 8.2f * g.pitch, 2f));
                 // tepeye tırmanan cadde, yol seviyesinden
                 yield return CamShot("09b_tepe_yokus", G(7 * g.pitch + 3f, 5.6f * g.pitch, 2.4f), G(7 * g.pitch, 8.8f * g.pitch, 1.5f));
+            }
+
+            // --- kasis: hızlı geçişte motor hasarı en fazla %5
+            {
+                var bumps = FindObjectsByType<SpeedBump>(FindObjectsSortMode.None);
+                if (bumps.Length > 0)
+                {
+                    var bt = bumps[0].transform;
+                    var dir = bt.forward;
+                    dir.y = 0;
+                    dir.Normalize();
+                    var right = Vector3.Cross(Vector3.up, dir);
+                    var start = bt.position - dir * 28f + right * RoadGraph.LaneOffset;
+                    gm.profile.scooterHealth = 100f;
+                    gm.player.StartEngineInstant();
+                    gm.player.Teleport(new Vector3(start.x, 0.3f, start.z), Yaw(dir));
+                    yield return Wait(0.3f);
+                    GameInput.Override = true;
+                    GameInput.OverrideThrottle = 1f;
+                    GameInput.OverrideBoost = true;
+                    float maxKmh = 0f, t0 = Time.time;
+                    while (Time.time - t0 < 4.5f) { maxKmh = Mathf.Max(maxKmh, gm.player.SpeedKmh); yield return null; }
+                    GameInput.OverrideBoost = false;
+                    GameInput.OverrideThrottle = 0f;
+                    GameInput.OverrideBrake = true;
+                    yield return Wait(1f);
+                    GameInput.OverrideBrake = false;
+                    GameInput.Override = false;
+                    float dmg = 100f - gm.profile.scooterHealth;
+                    Log($"Kasis: azami {maxKmh:0} km/h, geçtikten sonra motor hasarı %{dmg:0.0} (sınır %{ScooterController.MaxBumpDamage:0}){(dmg > ScooterController.MaxBumpDamage + 0.01f ? "  << SINIR AŞILDI (başka çarpma olabilir)" : "")}");
+                    gm.profile.scooterHealth = 100f;
+                }
+                else Log("HATA: kasis bulunamadı");
             }
 
             // --- şehir manzaraları
@@ -274,6 +320,16 @@ namespace Kurye
             {
                 var r0 = city.restaurants[0];
                 yield return CamShot("16_dukkanlar", r0.position + r0.facing * 9f + Vector3.up * 2.2f + Vector3.Cross(Vector3.up, r0.facing) * 4f, r0.position + Vector3.up * 2f);
+            }
+            {
+                // sahil: plaj, yürüyüş yolu, yüksek binalar
+                float bxw = city.blocksX * g.pitch + CityGenerator.RoadWidth / 2;
+                float zm = 4.5f * g.pitch;
+                yield return CamShot("39_sahil_plaj", new Vector3(bxw + 3f, 3.2f, zm - 45f), new Vector3(bxw + 22f, 1f, zm + 10f));
+                yield return CamShot("39b_sahil_kuleler", new Vector3(bxw + 40f, 7f, zm - 35f), new Vector3(bxw - 70f, 24f, zm + 15f));
+                if (city.home != null)
+                    yield return CamShot("26e_apartman", city.home.position + city.home.facing * 14f + Vector3.up * 4f + Vector3.Cross(Vector3.up, city.home.facing) * 6f,
+                        city.home.position + Vector3.up * 4.5f - city.home.facing * 6f);
             }
 
             // --- yakın plan kafalar (görsel hata kontrolü)
@@ -310,6 +366,7 @@ namespace Kurye
                 Log($"Depo: {gm.profile.fuel:0.0} L");
                 var gp = city.gasStation.position;
                 yield return CamShot("20_benzinlik_pompaci", gp + new Vector3(-7, 2.4f, -9), gp + new Vector3(2, 1.2f, 2));
+                yield return CamShot("20c_benzinlik_genel", gp + new Vector3(-22, 14, -24), gp + new Vector3(8, 0, 12));
                 var st = gm.player.transform;
                 var rh = st.position + Vector3.up * 1.6f;
                 yield return CamShot("20b_surucu_kask", rh + st.forward * 1.6f + st.right * 0.5f + Vector3.up * 0.15f, rh, 0.35f, 40f);
@@ -388,6 +445,28 @@ namespace Kurye
                 yield return Shot("26_ev_ici");
                 var mid = new Vector3(hi.interior.center.x, hi.floorY + 1.7f, hi.interior.center.y);
                 yield return CamShot("27_ev_ici_genis", new Vector3(hi.interior.xMin + 0.4f, hi.floorY + 2.3f, hi.interior.yMin + 0.4f), mid + Vector3.down * 0.6f, 0.5f, 75f);
+                if (hi.flatDoorHinge != null)
+                {
+                    var door = hi.flatDoorHinge.GetComponent<HomeDoor>();
+                    av.Teleport(hi.flatDoor, Yaw(Vector3.Cross(Vector3.up, hi.stairDir)));
+                    yield return Wait(0.6f);
+                    Log($"Daire kapısı istemi: {gm.interact.Prompt ?? "(yok)"}, açık: {door.Open}");
+                    yield return Shot("26b_daire_kapi_kapali");
+                    door.Toggle();
+                    yield return Wait(0.9f);
+                    Log($"Kapı E ile açıldı: {door.Open}");
+                    yield return Shot("26c_daire_kapi_acik");
+                    av.Teleport(hi.stairStart, Yaw(hi.stairDir));
+                    yield return Wait(0.4f);
+                    float ys = av.transform.position.y;
+                    GameInput.Override = true;
+                    GameInput.OverrideThrottle = 1f;
+                    yield return Wait(1.6f);
+                    GameInput.OverrideThrottle = 0f;
+                    GameInput.Override = false;
+                    Log($"Merdiven: yürüyerek {av.transform.position.y - ys:0.00} m çıktı (ilk kol 1.5 m)");
+                    yield return Shot("26d_merdiven");
+                }
                 gm.profile.energy = 30f;
                 gm.menu.OpenSleep();
                 yield return Wait(0.6f);
@@ -403,7 +482,7 @@ namespace Kurye
                 var mc = city.mechanics[0];
                 gm.profile.scooterHealth = 6f;
                 gm.player.StopEngine();
-                PlaceNear(mc, 4f);
+                PlaceNear(mc, 0.2f); // garajın içindeki lift bölmesi
                 yield return Wait(0.5f);
                 int ok = 0, tried = 0;
                 for (int i = 0; i < 6; i++)
@@ -425,6 +504,27 @@ namespace Kurye
                 Call(gm.interact, "Repair");
                 Log($"Tamirden sonra motor: %{gm.profile.scooterHealth:0}");
                 yield return CamShot("30_tamirci", mc.position + mc.facing * 7f + Vector3.up * 2.4f, mc.position + Vector3.up * 1.5f);
+                var side = Vector3.Cross(Vector3.up, mc.facing);
+                yield return CamShot("30b_tamirhane_ici", mc.position - mc.facing * 4.5f + side * 3.5f + Vector3.up * 2.8f, mc.position + mc.facing * 2f + Vector3.up * 0.8f, 0.4f, 70f);
+                // yakıt bitti: motoru iterek götür (sürücü iner, gidondan tutup yanında yürür)
+                {
+                    gm.profile.fuel = 0f;
+                    gm.player.StopEngine();
+                    var a1 = g.Pos(g.Id(2, 4));
+                    var b1 = g.Pos(g.Id(3, 4));
+                    gm.player.Teleport(RoadGraph.Lane(a1, b1, 0.3f) + Vector3.up * 0.3f, 90f);
+                    yield return Wait(0.4f);
+                    GameInput.Override = true;
+                    GameInput.OverrideThrottle = 1f;
+                    yield return Wait(1.6f);
+                    var pr = gm.player.GetComponentInChildren<PersonRig>();
+                    Log($"İtme: {gm.player.Pushing}, hız {gm.player.SpeedKmh:0} km/h, yanında yürüyen kurye: {(pr != null ? "var" : "YOK")}");
+                    var st = gm.player.transform;
+                    yield return CamShot("29b_motor_itme", st.position - st.right * 3.8f + st.forward * 2.2f + Vector3.up * 1.6f, st.position + Vector3.up * 0.9f, 0.2f, 50f);
+                    GameInput.OverrideThrottle = 0f;
+                    GameInput.Override = false;
+                    gm.profile.fuel = gm.mods.tankLiters;
+                }
                 gm.player.StartEngineInstant();
             }
 
@@ -499,6 +599,52 @@ namespace Kurye
                 }
             }
             else Log("HATA: gece işi yok veya kabul edilemedi");
+
+            // --- yakalanma: 500 TL ceza, karakol önünde yaya bırakılma, motor otoparkta
+            if (city.policeStation != null)
+            {
+                gm.police.EndChase(false);
+                gm.jobs.ConfiscateShady();
+                int mb = gm.profile.money;
+                gm.profile.money -= GameManager.BustFine;
+                gm.TakeToStation(GameManager.BustFine);
+                yield return Wait(1.5f);
+                var st = city.policeStation;
+                float sd = Vector3.Distance(gm.player.transform.position, st.scooterSpot);
+                Log($"Karakol: yaya {gm.OnFoot}, motor otoparkta ({sd:0.0} m), park {gm.player.Parked}, para {mb} -> {gm.profile.money}");
+                yield return Shot("38_karakol_serbest");
+                yield return CamShot("38b_karakol", st.release + new Vector3(10f, 8f, -24f), st.release + new Vector3(5f, 3f, 6f), 0.5f, 60f);
+                gm.courier.avatar.Teleport(gm.courier.BoxStandPoint, gm.player.transform.eulerAngles.y);
+                gm.courier.TryMount();
+                gm.player.StartEngineInstant();
+                gm.profile.money = Mathf.Max(gm.profile.money, 300);
+            }
+
+            // --- banka: kredi çek, %20 fazlasıyla öde
+            {
+                int m0 = gm.profile.money;
+                bool took = gm.TakeLoan(500);
+                int debt = gm.profile.loanDebt;
+                gm.phone.Open(PhoneUI.Screen.Banka);
+                yield return Wait(0.8f);
+                yield return Shot("40_banka");
+                gm.phone.Close();
+                int paid = gm.RepayLoan(int.MaxValue);
+                Log($"Banka: kredi {took}, para {m0} -> {m0 + (took ? 500 : 0)}, borç {debt} (600 beklenir), ödenen {paid}, kalan borç {gm.profile.loanDebt}");
+            }
+
+            // --- haritada işaret
+            {
+                gm.jobs.ConfiscateShady();
+                gm.SetWaypoint(g.Pos(g.Id(7, 6)) + new Vector3(20f, 0, 15f));
+                yield return Wait(0.6f);
+                Log($"İşaret: GPS {(gm.gps.IsWaypoint && gm.gps.HasRoute ? "işarete rota çizdi" : "ROTA ÇİZMEDİ")}, mesafe {gm.gps.Distance:0} m");
+                gm.menu.OpenMap();
+                yield return Wait(0.6f);
+                yield return Shot("41_harita_isaret");
+                gm.mapScreen.Toggle(false);
+                gm.ClearWaypoint();
+            }
 
             // --- menüler
             gm.menu.OpenMap();

@@ -10,7 +10,7 @@ namespace Kurye
     /// </summary>
     public class PhoneUI : MonoBehaviour
     {
-        public enum Screen { Home, Paketci, Golge, Cuzdan, Mesajlar, Canta }
+        public enum Screen { Home, Paketci, Golge, Cuzdan, Mesajlar, Canta, Banka }
 
         public bool IsOpen { get; private set; }
         public int Unread { get; private set; }
@@ -156,6 +156,7 @@ namespace Kurye
                 case Screen.Cuzdan: screenBg.color = Mats.Hex("14202b"); BuildWallet(); break;
                 case Screen.Mesajlar: screenBg.color = Mats.Hex("0f1f1c"); BuildMessages(); break;
                 case Screen.Canta: screenBg.color = Mats.Hex("2a1d18"); BuildBag(); break;
+                case Screen.Banka: screenBg.color = Mats.Hex("0f2430"); BuildBank(); break;
             }
             listScreen = screen;
             if (currentList != null) currentList.anchoredPosition = new Vector2(0, keepY);
@@ -189,6 +190,7 @@ namespace Kurye
             int items = 0;
             foreach (var it in gm.profile.inventory) items += it.count;
             App(grid, "Çanta", Icons.Bag(), Mats.Hex("b5523b"), () => Show(Screen.Canta), gm.profile.hunger < 30f && items > 0 ? items : 0);
+            App(grid, "Banka", Icons.Bank(), Mats.Hex("1f7a8c"), () => Show(Screen.Banka), gm.profile.money < 0 ? 1 : 0);
 
             var tipBg = UIKit.Image(content, "IpucuBg", new Color(0, 0, 0, 0.28f), null, 14);
             tipBg.rectTransform.Place(new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, 10), new Vector2(350, 58));
@@ -478,6 +480,7 @@ namespace Kurye
             Label(list, $"Motor: %{Mathf.CeilToInt(p.scooterHealth)}   ·   Tamir ~{Mathf.CeilToInt((100 - p.scooterHealth) * InteractionSystem.RepairPerPoint)} TL", 17,
                 p.scooterHealth < 30 ? Mats.Hex("ff9a7a") : UIKit.Soft, 26);
             Label(list, $"Kira: {DayNightCycle.Rent} TL, her sabah 06:00'da kesilir.", 17, Mats.Hex("ffcc66"), 26);
+            if (p.loanDebt > 0) Label(list, $"Banka borcu: {UIKit.Money(p.loanDebt)}  (Banka uygulaması)", 17, Mats.Hex("ff9a7a"), 26);
             var save = UIKit.Button(list, "OYUNU KAYDET", Mats.Hex("2e6fd6"), Color.white, () => gm.SaveGame(), 20, 10);
             UIKit.Height(save, 48);
         }
@@ -524,6 +527,59 @@ namespace Kurye
                 var b = UIKit.Button(rt, it.category == "İçecekler" ? "İÇ" : "YE", Mats.Hex("1e9e50"), Color.white, () => { gm.market.Eat(id); dirty = true; }, 18, 10);
                 ((RectTransform)b.transform).Place(new Vector2(1, 0.5f), new Vector2(1, 0.5f), new Vector2(-12, 0), new Vector2(84, 44));
             }
+        }
+
+        // ---------------- Banka: kredi çek, %20 fazlasıyla geri öde
+
+        void BuildBank()
+        {
+            var p = gm.profile;
+            var list = AppFrame("Kent Bankası", "Kredi  ·  geri ödeme %20 fazlası", Mats.Hex("1f7a8c"), Color.white, Icons.Bank());
+            Label(list, "HESAP", 14, Mats.Hex("8fc9d6"), 20, FontStyle.Bold);
+            Label(list, UIKit.Money(p.money), 40, p.money < 0 ? UIKit.Bad : Color.white, 52, FontStyle.Bold);
+            Label(list, p.loanDebt > 0 ? $"Kredi borcun: {UIKit.Money(p.loanDebt)}" : "Kredi borcun yok.", 20, p.loanDebt > 0 ? Mats.Hex("ffb199") : Mats.Hex("9be7b4"), 30, FontStyle.Bold);
+            Label(list, $"Kredi limiti: {UIKit.Money(p.LoanLimit)}   ·   çekilebilir: {UIKit.Money(p.LoanAvailable)}", 16, UIKit.Soft, 24);
+            Label(list, "Limit seviye atladıkça artar. Çektiğin her 100 TL için 120 TL geri ödersin.", 15, UIKit.Soft, 40);
+
+            Label(list, "KREDİ ÇEK", 14, Mats.Hex("8fc9d6"), 24, FontStyle.Bold);
+            var take = Row(list);
+            foreach (int amt in new[] { 250, 500, 1000 })
+            {
+                int a = amt;
+                bool ok = a <= p.LoanAvailable;
+                var btn = UIKit.Button(take, $"+{a} TL", ok ? Mats.Hex("1e9e50") : Mats.Hex("4a5560"), Color.white, () => { if (gm.TakeLoan(a)) dirty = true; }, 18, 10);
+                btn.interactable = ok;
+                var sub = UIKit.Text(btn.transform, "Geri", $"öde {Mathf.RoundToInt(a * (1f + PlayerProfile.LoanInterest))}", 12, new Color(1, 1, 1, 0.85f), TextAnchor.LowerCenter, FontStyle.Normal, false);
+                sub.rectTransform.Fill(0, 0, 0, 3);
+            }
+
+            Label(list, "BORÇ ÖDE", 14, Mats.Hex("8fc9d6"), 24, FontStyle.Bold);
+            var pay = Row(list);
+            bool canPay = p.loanDebt > 0 && p.money > 0;
+            void PayBtn(string label, int amount)
+            {
+                var btn = UIKit.Button(pay, label, canPay ? Mats.Hex("2e6fd6") : Mats.Hex("4a5560"), Color.white, () => { gm.RepayLoan(amount); dirty = true; }, 18, 10);
+                btn.interactable = canPay;
+            }
+            PayBtn("100 TL", 100);
+            PayBtn("500 TL", 500);
+            PayBtn("TAMAMI", int.MaxValue);
+            if (p.loanDebt > 0 && p.money < p.loanDebt)
+                Label(list, $"Tamamını kapatmak için {UIKit.Money(p.loanDebt - Mathf.Max(0, p.money))} daha gerekli.", 15, UIKit.Soft, 26);
+        }
+
+        /// <summary>Eşit genişlikte yan yana düğmeler için satır.</summary>
+        RectTransform Row(RectTransform list)
+        {
+            var row = UIKit.Rect(list, "Satir");
+            UIKit.Height(row, 54);
+            var hl = row.gameObject.AddComponent<HorizontalLayoutGroup>();
+            hl.spacing = 8;
+            hl.childForceExpandWidth = true;
+            hl.childForceExpandHeight = true;
+            hl.childControlWidth = true;
+            hl.childControlHeight = true;
+            return row;
         }
     }
 }

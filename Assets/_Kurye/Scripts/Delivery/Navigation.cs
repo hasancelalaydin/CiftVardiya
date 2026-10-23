@@ -17,6 +17,7 @@ namespace Kurye
         public bool PromptBlocked { get; private set; }
         Action pending;
         GameManager gm;
+        HomeDoor homeDoor;
 
         public void Init(GameManager g) => gm = g;
 
@@ -131,6 +132,13 @@ namespace Kurye
                 b = d;
                 Set(text, a);
             }
+            // daire kapısı (2. kat sahanlığı): iki taraftan da açılıp kapanır
+            if (h.flatDoorHinge != null)
+            {
+                if (homeDoor == null) homeDoor = h.flatDoorHinge.GetComponent<HomeDoor>();
+                if (homeDoor != null)
+                    Spot(h.flatDoor, 1.9f, homeDoor.Open ? "(E) Kapıyı kapat" : "(E) Kapıyı aç", homeDoor.Toggle, ref best);
+            }
             Spot(h.bed, 1.6f, "(E) Yatağa yat: uyu", () => gm.menu.OpenSleep(), ref best);
             Spot(h.fridge, 1.5f, "(E) Buzdolabı: çantandan bir şey ye", () => gm.menu.OpenInventory("Buzdolabı"), ref best);
             Spot(h.laptop, 1.4f, "(E) Bilgisayar: motor yükseltmeleri ve kayıt", () => gm.menu.OpenHome(), ref best);
@@ -171,18 +179,31 @@ namespace Kurye
             }
         }
 
+        static bool InRect(Rect r, Vector3 p) => p.x > r.xMin && p.x < r.xMax && p.z > r.yMin && p.z < r.yMax;
+
+        /// <summary>
+        /// Tamirhane: motor garajın içindeyken (sürerek ya da iterek getirilir) ustaya tamir ettirilir.
+        /// Kapının önünde "içeri gir" ipucu çıkar.
+        /// </summary>
         void MechanicPrompt(Vector3 p, ref float best, float radius)
         {
-            foreach (var m in gm.city.mechanics)
+            var city = gm.city;
+            for (int i = 0; i < city.mechanics.Count; i++)
             {
+                var m = city.mechanics[i];
+                var gi = i < city.garages.Count ? city.garages[i] : null;
+                bool playerInside = gi != null && InRect(gi.interior, p);
                 float d = Flat(p, m.position);
-                if (d >= Mathf.Min(best, radius)) continue;
-                best = d;
+                if (!playerInside && d >= Mathf.Min(best, radius)) continue;
+                best = Mathf.Min(best, d);
+                var bike = gm.player.transform.position;
+                bool bikeInside = gi != null ? InRect(gi.interior, bike) : Flat(bike, m.position) < 12f;
                 float health = gm.player.Health;
-                if (Flat(gm.player.transform.position, m.position) > 12f) { Set("Tamirci: motorunu buraya getir", null); continue; }
-                if (health >= 99.5f) { Set("Tamirci: motorun sağlam", null); continue; }
+                if (!bikeInside) { Set(gm.OnFoot ? "Tamirhane: motorunu garajın içine getir" : "Tamirhane: garajın içine sür", null); continue; }
+                if (health >= 99.5f) { Set("Usta: motorun sapasağlam, bir şeyi yok", null); continue; }
+                if (!gm.OnFoot && gm.player.SpeedKmh > 3f) { Set("Usta: motoru bölmede durdur", null); continue; }
                 int cost = RepairCost(health);
-                Set($"(E) Motoru tamir ettir  —  {cost} TL (%{Mathf.FloorToInt(health)})", Repair);
+                Set($"(E) Ustaya tamir ettir  —  {cost} TL (motor %{Mathf.FloorToInt(health)})", Repair);
             }
         }
 
@@ -212,6 +233,15 @@ namespace Kurye
                 return;
             }
             AudioSynth.PlayUI(AudioSynth.Cash(), 0.3f);
+            // en yakın usta bir süre motorla uğraşır
+            GarageMechanic nearest = null;
+            float nd = float.MaxValue;
+            foreach (var gmk in GarageMechanic.All)
+            {
+                float d = Flat(gmk.transform.position, gm.player.transform.position);
+                if (d < nd) { nd = d; nearest = gmk; }
+            }
+            if (nearest != null && nd < 15f) nearest.Work(4f);
             GameEvents.RaiseStatsChanged();
         }
 
@@ -255,6 +285,31 @@ namespace Kurye
         }
     }
 
+    /// <summary>Tamirhane ustası: boştayken bekler, tamir sırasında çalışır.</summary>
+    public class GarageMechanic : MonoBehaviour
+    {
+        public static readonly List<GarageMechanic> All = new List<GarageMechanic>();
+        public PersonRig rig;
+        float busy;
+
+        void OnEnable() => All.Add(this);
+        void OnDisable() => All.Remove(this);
+
+        public void Work(float seconds) => busy = seconds;
+
+        void Update()
+        {
+            if (rig == null) return;
+            float dt = Time.deltaTime;
+            if (busy > 0f)
+            {
+                busy -= dt;
+                rig.Work(dt);
+            }
+            else rig.Idle(dt);
+        }
+    }
+
     /// <summary>Hedefe cadde ağı üzerinden rota: haritalarda çizilir, HUD oku bir sonraki dönüşü gösterir.</summary>
     public class GpsRoute : MonoBehaviour
     {
@@ -263,6 +318,8 @@ namespace Kurye
         public ServicePoint Target { get; private set; }
         public bool HasRoute => Target != null;
         public bool IsShady { get; private set; }
+        /// <summary>Rota bir iş yerine değil, haritadaki işarete gidiyor.</summary>
+        public bool IsWaypoint { get; private set; }
         public IReadOnlyList<Vector3> Points => pts;
 
         // Rota her karede sıfırdan çizilmez: oyuncu ilerledikçe geçilen noktalar düşer, kalan mesafe tam ölçülür.
@@ -289,7 +346,8 @@ namespace Kurye
         {
             if (gm == null) return;
             var job = gm.jobs.Focus;
-            Target = job?.Target;
+            // iş yoksa haritada koyulan işarete rota
+            Target = job?.Target ?? gm.Waypoint;
             if (Target == null)
             {
                 route.Clear();
@@ -297,7 +355,8 @@ namespace Kurye
                 lastTarget = null;
                 return;
             }
-            IsShady = job.IsShady;
+            IsShady = job != null && job.IsShady;
+            IsWaypoint = job == null;
             var p = gm.PlayerPos;
             float dt = Time.deltaTime;
             rerouteCooldown -= dt;

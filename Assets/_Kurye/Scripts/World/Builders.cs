@@ -8,8 +8,10 @@ namespace Kurye
     public class PersonRig : MonoBehaviour
     {
         public Transform legL, legR, armL, armR, upper;
-        /// <summary>Kollar önde, paket taşıma pozu.</summary>
+        /// <summary>Paket sağ elde, bacağın yanında sallanır (sol kol serbest).</summary>
         public bool carrying;
+        /// <summary>Motoru itme pozu: iki kol öne, gidonda.</summary>
+        public bool pushing;
         float phase;
         float waveT = -1;
 
@@ -20,12 +22,7 @@ namespace Kurye
             float s = Mathf.Sin(phase) * 32f * k;
             legL.localRotation = Quaternion.Euler(s, 0, 0);
             legR.localRotation = Quaternion.Euler(-s, 0, 0);
-            if (carrying) CarryPose();
-            else if (waveT < 0)
-            {
-                armL.localRotation = Quaternion.Euler(-s * 0.8f, 0, 4);
-                armR.localRotation = Quaternion.Euler(s * 0.8f, 0, -4);
-            }
+            Arms(s);
             upper.localPosition = new Vector3(0, Mathf.Abs(Mathf.Cos(phase)) * 0.035f * k, 0);
         }
 
@@ -34,18 +31,23 @@ namespace Kurye
             phase += dt;
             legL.localRotation = legR.localRotation = Quaternion.identity;
             upper.localPosition = new Vector3(0, Mathf.Sin(phase * 1.6f) * 0.008f, 0);
-            if (carrying) CarryPose();
-            else if (waveT < 0)
-            {
-                armL.localRotation = Quaternion.Euler(0, 0, 4);
-                armR.localRotation = Quaternion.Euler(0, 0, -4);
-            }
+            Arms(0f);
         }
 
-        void CarryPose()
+        /// <summary>Kol pozu; s: yürüme salınımı (derece).</summary>
+        void Arms(float s)
         {
-            armL.localRotation = Quaternion.Euler(-72f, 0, -10f);
-            armR.localRotation = Quaternion.Euler(-72f, 0, 10f);
+            if (pushing)
+            {
+                // motor sağda: eller öne ve sağa, gidona uzanır (z+ eli +x'e götürür)
+                armL.localRotation = Quaternion.Euler(-60f, 0, 20f);
+                armR.localRotation = Quaternion.Euler(-54f, 0, 10f);
+                return;
+            }
+            if (waveT >= 0) return;
+            armL.localRotation = Quaternion.Euler(-s * 0.8f, 0, 4);
+            // paketi taşıyan kol aşağıda, hafif dışa açık (paket bacağa değmesin) ve az sallanır
+            armR.localRotation = carrying ? Quaternion.Euler(s * 0.2f, 0, 9f) : Quaternion.Euler(s * 0.8f, 0, -4);
         }
 
         /// <summary>El sallamayı aç/kapa. Her karede çağrılabilir: sadece durum değişince sıfırlar (yoksa kol havada donuyordu).</summary>
@@ -305,11 +307,26 @@ namespace Kurye
 
         // ------------------------------------------------------------------ Araba
 
-        public enum CarStyle { Sedan, Taxi, Police, Van, Bus, Truck }
+        public enum CarStyle { Sedan, Taxi, Police, Van, Bus, Truck, Motorbike, CourierBike, Pickup, Minibus, ParkedBike }
+
+        /// <summary>ParkedBike: sürücüsüz, park etmiş motosiklet (tamirhane, kaldırım).</summary>
+        public static bool IsBike(CarStyle s) => s == CarStyle.Motorbike || s == CarStyle.CourierBike || s == CarStyle.ParkedBike;
 
         /// <summary>Araç boyu (çarpışma kutusu ve trafik aralığı için).</summary>
-        public static float CarLength(CarStyle s) => s == CarStyle.Bus ? 10.5f : s == CarStyle.Truck ? 7.2f : s == CarStyle.Van ? 4.8f : 4.2f;
-        public static float CarHeight(CarStyle s) => s == CarStyle.Bus ? 3.1f : s == CarStyle.Truck ? 3.0f : s == CarStyle.Van ? 2.0f : 1.65f;
+        public static float CarLength(CarStyle s) => s switch
+        {
+            CarStyle.Bus => 10.5f, CarStyle.Truck => 7.2f, CarStyle.Minibus => 6.2f, CarStyle.Van => 4.8f, CarStyle.Pickup => 4.9f,
+            CarStyle.Motorbike or CarStyle.CourierBike or CarStyle.ParkedBike => 2.1f, _ => 4.2f
+        };
+        public static float CarHeight(CarStyle s) => s switch
+        {
+            CarStyle.Bus => 3.1f, CarStyle.Truck => 3.0f, CarStyle.Minibus => 2.5f, CarStyle.Van => 2.0f, CarStyle.Pickup => 1.9f,
+            CarStyle.Motorbike or CarStyle.CourierBike or CarStyle.ParkedBike => 1.9f, _ => 1.65f
+        };
+        public static float CarWidth(CarStyle s) => s switch
+        {
+            CarStyle.Bus or CarStyle.Truck => 2.4f, CarStyle.Minibus => 2.0f, CarStyle.Motorbike or CarStyle.CourierBike or CarStyle.ParkedBike => 0.7f, _ => 1.8f
+        };
 
         struct Piece { public string key; public Mesh mesh; public Material mat; public bool shadow; public string name; }
 
@@ -325,6 +342,137 @@ namespace Kurye
             var head = Mats.Emissive(Color.white, Mats.Hex("fff4d6"), 1.5f);
             var rear = Mats.Emissive(Mats.Hex("b0201a"), Mats.Hex("ff2a1a"), 1.2f);
             var body = Mats.Lit(bodyColor, 0.55f, 0.1f);
+
+            if (IsBike(style))
+            {
+                // motosiklet ve sürücüsü; kurye motorunda arkada renkli paket çantası
+                bool courier = style == CarStyle.CourierBike;
+                Add("Kasa", "c_body_moto", b =>
+                {
+                    b.Box(T(0, 0.58f, -0.1f), new Vector3(0.34f, 0.3f, 1.15f), Vector2.one);
+                    b.Box(TR(0, 0.78f, 0.52f, -20, 0, 0), new Vector3(0.36f, 0.42f, 0.12f), Vector2.one);
+                    b.Box(TR(0, 0.5f, 0.74f, -30, 0, 0), new Vector3(0.16f, 0.08f, 0.36f), Vector2.one);
+                }, body);
+                Add("Lastik", "c_dark_moto", b =>
+                {
+                    b.Cylinder(TR(0, 0.3f, 0.7f, 0, 0, 90), 0.3f, 0.12f, 10);
+                    b.Cylinder(TR(0, 0.3f, -0.7f, 0, 0, 90), 0.3f, 0.12f, 10);
+                    b.Cylinder(TR(0, 0.72f, 0.62f, -22, 0, 0), 0.03f, 0.75f, 5);
+                    b.Cylinder(TR(0, 1.08f, 0.5f, 0, 0, 90), 0.022f, 0.68f, 5);
+                    b.Box(TR(0, 0.84f, -0.32f, -4, 0, 0), new Vector3(0.3f, 0.09f, 0.6f), Vector2.one);
+                    b.Box(T(0, 0.4f, -0.55f), new Vector3(0.12f, 0.12f, 0.5f), Vector2.one);
+                }, dark);
+                if (style == CarStyle.ParkedBike)
+                {
+                    Add("ArkaFar", "c_rl_moto", b => b.Box(T(0, 0.62f, -0.72f), new Vector3(0.14f, 0.06f, 0.03f), Vector2.one), rear, false);
+                    return list;
+                }
+                // sürücü: koyu mont, kot, kask (gövde renginde)
+                Add("Surucu", "c_rider_moto", b =>
+                {
+                    b.Box(TR(0, 1.24f, -0.3f, 16, 0, 0), new Vector3(0.44f, 0.6f, 0.27f), Vector2.one);
+                    b.Box(TR(-0.27f, 1.26f, 0.08f, -62, -7, 0), new Vector3(0.11f, 0.7f, 0.12f), Vector2.one);
+                    b.Box(TR(0.27f, 1.26f, 0.08f, -62, 7, 0), new Vector3(0.11f, 0.7f, 0.12f), Vector2.one);
+                }, Mats.Lit(Mats.Hex("2f3540")));
+                Add("Bacak", "c_legs_moto", b =>
+                {
+                    b.Box(TR(-0.13f, 0.95f, -0.1f, 80, 0, 0), new Vector3(0.16f, 0.48f, 0.18f), Vector2.one);
+                    b.Box(TR(0.13f, 0.95f, -0.1f, 80, 0, 0), new Vector3(0.16f, 0.48f, 0.18f), Vector2.one);
+                    b.Box(TR(-0.16f, 0.62f, 0.14f, 10, 0, 0), new Vector3(0.14f, 0.48f, 0.16f), Vector2.one);
+                    b.Box(TR(0.16f, 0.62f, 0.14f, 10, 0, 0), new Vector3(0.14f, 0.48f, 0.16f), Vector2.one);
+                }, Mats.Lit(Mats.Hex("2d3b6b")));
+                Add("Kask", "c_helmet_moto", b => b.Blob(T(0, 1.69f, -0.2f), new Vector3(0.18f, 0.17f, 0.19f), 5, 0f, 2), body);
+                if (courier)
+                    Add("Canta", "c_box_moto", b =>
+                    {
+                        b.Box(T(0, 1.15f, -0.76f), new Vector3(0.48f, 0.44f, 0.46f), Vector2.one);
+                        b.Box(T(0, 0.88f, -0.58f), new Vector3(0.12f, 0.12f, 0.26f), Vector2.one);
+                    }, body);
+                Add("OnFar", "c_fl_moto", b => b.Box(T(0, 0.98f, 0.6f), new Vector3(0.14f, 0.1f, 0.03f), Vector2.one), head, false);
+                Add("ArkaFar", "c_rl_moto", b => b.Box(T(0, 0.62f, -0.72f), new Vector3(0.14f, 0.06f, 0.03f), Vector2.one), rear, false);
+                return list;
+            }
+
+            if (style == CarStyle.Minibus)
+            {
+                float lm = CarLength(style);
+                Add("Kasa", "c_body_minibus", b =>
+                {
+                    b.Box(T(0, 0.75f, 0), new Vector3(2.0f, 0.9f, lm), Vector2.one);
+                    b.Box(T(0, 1.75f, -0.2f), new Vector3(1.96f, 1.1f, lm - 0.4f), Vector2.one);
+                }, body);
+                Add("Cam", "c_glass_minibus", b =>
+                {
+                    b.Box(T(0, 1.75f, -0.1f), new Vector3(2.0f, 0.6f, lm - 1.4f), Vector2.one);
+                    b.Box(TR(0, 1.7f, lm / 2 - 0.35f, 12, 0, 0), new Vector3(1.8f, 0.8f, 0.1f), Vector2.one);
+                }, glass);
+                Add("Lastik", "c_dark_minibus", b =>
+                {
+                    float wz = lm / 2 - 1.1f;
+                    foreach (var sx in new[] { -0.92f, 0.92f })
+                    foreach (var sz in new[] { -wz, wz })
+                        b.Cylinder(TR(sx, 0.4f, sz, 0, 0, 90), 0.4f, 0.28f, 10);
+                    b.Box(T(0, 0.42f, lm / 2 + 0.04f), new Vector3(2.04f, 0.24f, 0.16f), Vector2.one);
+                    b.Box(T(0, 0.42f, -lm / 2 - 0.04f), new Vector3(2.04f, 0.24f, 0.16f), Vector2.one);
+                }, dark);
+                Add("Serit", "c_stripe_minibus", b => b.Box(T(0, 1.15f, 0), new Vector3(2.02f, 0.18f, lm - 0.2f), Vector2.one), Mats.Lit(Mats.Hex("2b2d31")));
+                Add("OnFar", "c_fl_minibus", b =>
+                {
+                    b.Box(T(-0.7f, 0.85f, lm / 2 + 0.01f), new Vector3(0.36f, 0.14f, 0.05f), Vector2.one);
+                    b.Box(T(0.7f, 0.85f, lm / 2 + 0.01f), new Vector3(0.36f, 0.14f, 0.05f), Vector2.one);
+                }, head, false);
+                Add("ArkaFar", "c_rl_minibus", b =>
+                {
+                    b.Box(T(-0.75f, 0.9f, -lm / 2 - 0.01f), new Vector3(0.3f, 0.16f, 0.05f), Vector2.one);
+                    b.Box(T(0.75f, 0.9f, -lm / 2 - 0.01f), new Vector3(0.3f, 0.16f, 0.05f), Vector2.one);
+                }, rear, false);
+                Add("Tabela", "c_minibus_sign", b => b.Box(T(0, 2.4f, lm / 2 - 0.8f), new Vector3(1.1f, 0.22f, 0.3f), Vector2.one),
+                    Mats.Emissive(Mats.Hex("ffe9a0"), Mats.Hex("ffd966"), 0.6f));
+                return list;
+            }
+
+            if (style == CarStyle.Pickup)
+            {
+                float lp = CarLength(style);
+                Add("Kasa", "c_body_pickup", b =>
+                {
+                    b.Box(T(0, 0.66f, 0), new Vector3(1.86f, 0.6f, lp), Vector2.one);
+                    b.Box(T(0, 1.32f, 0.6f), new Vector3(1.8f, 0.74f, 1.6f), Vector2.one);
+                    b.Box(T(-0.9f, 1.13f, -1.2f), new Vector3(0.08f, 0.36f, 2.3f), Vector2.one);
+                    b.Box(T(0.9f, 1.13f, -1.2f), new Vector3(0.08f, 0.36f, 2.3f), Vector2.one);
+                    b.Box(T(0, 1.13f, -2.38f), new Vector3(1.86f, 0.36f, 0.08f), Vector2.one);
+                    b.Box(T(0, 1.13f, -0.16f), new Vector3(1.86f, 0.36f, 0.08f), Vector2.one);
+                }, body);
+                Add("Cam", "c_glass_pickup", b =>
+                {
+                    b.Box(TR(0, 1.38f, 1.38f, 18, 0, 0), new Vector3(1.66f, 0.62f, 0.08f), Vector2.one);
+                    b.Box(T(0, 1.4f, 0.6f), new Vector3(1.82f, 0.5f, 1.3f), Vector2.one);
+                }, glass);
+                Add("Yuk", "c_cargo_pickup", b =>
+                {
+                    b.Box(T(-0.4f, 1.25f, -1.0f), new Vector3(0.7f, 0.6f, 0.7f), Vector2.one);
+                    b.Box(T(0.35f, 1.15f, -1.7f), new Vector3(0.8f, 0.4f, 0.6f), Vector2.one);
+                }, Mats.Lit(Mats.Hex("8a5a35")));
+                Add("Lastik", "c_dark_pickup", b =>
+                {
+                    foreach (var sx in new[] { -0.88f, 0.88f })
+                    foreach (var sz in new[] { -1.6f, 1.6f })
+                        b.Cylinder(TR(sx, 0.38f, sz, 0, 0, 90), 0.38f, 0.28f, 10);
+                    b.Box(T(0, 0.42f, lp / 2 + 0.04f), new Vector3(1.9f, 0.22f, 0.16f), Vector2.one);
+                    b.Box(T(0, 0.42f, -lp / 2 - 0.04f), new Vector3(1.9f, 0.22f, 0.16f), Vector2.one);
+                }, dark);
+                Add("OnFar", "c_fl_pickup", b =>
+                {
+                    b.Box(T(-0.64f, 0.82f, lp / 2 + 0.01f), new Vector3(0.36f, 0.13f, 0.05f), Vector2.one);
+                    b.Box(T(0.64f, 0.82f, lp / 2 + 0.01f), new Vector3(0.36f, 0.13f, 0.05f), Vector2.one);
+                }, head, false);
+                Add("ArkaFar", "c_rl_pickup", b =>
+                {
+                    b.Box(T(-0.7f, 0.85f, -lp / 2 - 0.01f), new Vector3(0.2f, 0.22f, 0.05f), Vector2.one);
+                    b.Box(T(0.7f, 0.85f, -lp / 2 - 0.01f), new Vector3(0.2f, 0.22f, 0.05f), Vector2.one);
+                }, rear, false);
+                return list;
+            }
 
             if (style == CarStyle.Bus || style == CarStyle.Truck)
             {
@@ -529,7 +677,8 @@ namespace Kurye
             var darkM = Mats.Lit(Mats.Hex("1f2124"), 0.3f);
             var chromeM = Mats.Lit(Mats.Hex("c9ced4"), 0.85f, 0.9f);
             var seatM = Mats.Lit(Mats.Hex("2a1f1a"), 0.35f);
-            var boxM = Mats.Lit(Mats.Hex("a51d16"), 0.35f);
+            // çanta Paketçi turuncusu (telefondaki uygulamayla aynı marka rengi)
+            var boxM = Mats.Lit(Mats.Hex("ff7a1a"), 0.4f);
 
             var bodyMesh = M("s_body", b =>
             {
@@ -589,10 +738,7 @@ namespace Kurye
             p.lid = lidPivot;
             p.packageVisual = Part("Paket", box, pkgMesh, Mats.Lit(Mats.Hex("c89b5a")), new Vector3(0, 0.08f, 0), Quaternion.identity, layer).transform;
             p.packageVisual.gameObject.SetActive(false);
-            var logo1 = Label(box, "PAKETÇİ", new Vector3(0.265f, 0.3f, 0), Quaternion.Euler(0, -90, 0), 0.025f, Color.white);
-            logo1.gameObject.layer = layer;
-            var logo2 = Label(box, "PAKETÇİ", new Vector3(-0.265f, 0.3f, 0), Quaternion.Euler(0, 90, 0), 0.025f, Color.white);
-            logo2.gameObject.layer = layer;
+            BoxBranding(box, layer);
 
             // Gösterge ekranı (birinci şahıs kamerada görünür)
             p.dash = Label(model, "0", new Vector3(0, 1.197f, 0.394f), Quaternion.Euler(65, 0, 0), 0.012f, Mats.Hex("e8f4ff"));
@@ -614,6 +760,35 @@ namespace Kurye
 
             BuildRider(p, model, layer);
             return p;
+        }
+
+        /// <summary>
+        /// Çanta markası: alt kenarda koyu bant; arka ve iki yan yüzde beyaz yuvarlak rozet içinde turuncu motor
+        /// logosu (yazısız; eskiden düz büyük harf "PAKETÇİ" yazısı vardı).
+        /// </summary>
+        static void BoxBranding(Transform box, int layer)
+        {
+            var dark = Mats.Lit(Mats.Hex("2b2d31"), 0.3f);
+            var band = M("s_box_band", b => b.Box(T(0, 0.07f, 0), new Vector3(0.53f, 0.09f, 0.53f), Vector2.one));
+            Part("Bant", box, band, dark, Vector3.zero, Quaternion.identity, layer, false);
+            var disc = M("s_logo_disc", b => b.Cylinder(TR(0, 0, -0.004f, 90, 0, 0), 0.15f, 0.008f, 24));
+            var glyph = M("s_logo_glyph", b =>
+            {
+                const float s = 0.115f, z = -0.0095f;
+                b.Quad(new Vector3(-s, -s, z), new Vector3(-s, s, z), new Vector3(s, s, z), new Vector3(s, -s, z),
+                    new Vector2(0, 0), new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0));
+            });
+            var white = Mats.Lit(Color.white, 0.4f);
+            var logoMat = Mats.TransparentTextured(Icons.Scooter().texture, Mats.Hex("ff7a1a"));
+            foreach (var n in new[] { Vector3.back, Vector3.left, Vector3.right })
+            {
+                var face = new GameObject("Logo").transform;
+                face.SetParent(box, false);
+                face.localPosition = n * 0.262f + Vector3.up * 0.3f;
+                face.localRotation = Quaternion.LookRotation(-n); // yerel -z dışarı bakar (yazı da öyle okunur)
+                Part("Rozet", face, disc, white, new Vector3(0, 0.02f, 0), Quaternion.identity, layer, false);
+                Part("Simge", face, glyph, logoMat, new Vector3(0, 0.02f, 0), Quaternion.identity, layer, false);
+            }
         }
 
         static void BuildRider(ScooterParts p, Transform model, int layer)
@@ -686,8 +861,19 @@ namespace Kurye
             var visor = M("c_visor3", b => Visor(b, T(0, 1.69f, 0.01f)));
             Part("Kask", rig.upper, helmet, Mats.Lit(Mats.Hex("2f6fd6"), 0.7f, 0.1f), Vector3.zero, Quaternion.identity, layer);
             Part("Vizor", rig.upper, visor, Mats.Lit(Mats.Hex("15181c"), 0.9f), Vector3.zero, Quaternion.identity, layer);
-            var pkgMesh = M("c_pkg", b => b.Box(T(0, 0, 0), new Vector3(0.38f, 0.24f, 0.38f), Vector2.one));
-            package = Part("ElPaketi", rig.upper, pkgMesh, Mats.Lit(Mats.Hex("c89b5a")), new Vector3(0, 1.1f, 0.42f), Quaternion.identity, layer).transform;
+            // paket çantası sağ elde, bacağın yanında: kol ile birlikte sallanır (kol uzayında el y -0.6'da)
+            var pkgMesh = M("c_bag2", b =>
+            {
+                Palette.AddColored(b, Mats.Hex("c89b5a"), s => s.Box(T(0.03f, -0.87f, 0), new Vector3(0.17f, 0.3f, 0.34f), Vector2.one));
+                Palette.AddColored(b, Mats.Hex("ff7a1a"), s => s.Box(T(0.03f, -0.83f, 0), new Vector3(0.176f, 0.07f, 0.346f), Vector2.one));
+                Palette.AddColored(b, Mats.Hex("2b2d31"), s =>
+                {
+                    s.Box(T(0.03f, -0.67f, 0.07f), new Vector3(0.03f, 0.12f, 0.03f), Vector2.one);
+                    s.Box(T(0.03f, -0.67f, -0.07f), new Vector3(0.03f, 0.12f, 0.03f), Vector2.one);
+                });
+            });
+            Palette.Upload();
+            package = Part("ElPaketi", rig.armR, pkgMesh, Palette.For(0.15f, 0f), Vector3.zero, Quaternion.identity, layer, false).transform;
             package.gameObject.SetActive(false);
             foreach (var t in rig.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = layer;
             return rig;

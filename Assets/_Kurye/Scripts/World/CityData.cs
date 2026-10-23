@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Kurye
 {
-    public enum Zone { Carsi, Lale, Cinarli, Sanayi, Baglar, Liman, Park }
+    public enum Zone { Carsi, Lale, Cinarli, Sanayi, Baglar, Liman, Park, Sahil }
 
     public enum PointKind { Restaurant, CustomerDoor, Depot, DropSpot, GasStation, Home, Mechanic, Market }
 
@@ -33,12 +33,37 @@ namespace Kurye
         public readonly List<ShelfInfo> shelves = new List<ShelfInfo>();
     }
 
-    /// <summary>Oyuncunun evi: içine girilir; yatak, buzdolabı, bilgisayar.</summary>
+    /// <summary>
+    /// Oyuncunun evi: apartmanın 2. katındaki daire. Merdivenden çıkılır, daire kapısı E ile açılıp kapanır;
+    /// içinde yatak, buzdolabı, bilgisayar. Motor apartman önündeki garajda.
+    /// </summary>
     public class HomeInfo
     {
         public Rect interior;
         public float floorY;
         public Vector3 door, bed, fridge, laptop, garageDoor;
+        /// <summary>Daire kapısının önü (merdiven sahanlığı) ve kapı menteşesi.</summary>
+        public Vector3 flatDoor;
+        /// <summary>Merdivenin ilk basamağının önü ve çıkış yönü (test için).</summary>
+        public Vector3 stairStart, stairDir;
+        public Transform flatDoorHinge;
+        public Collider flatDoorCollider;
+    }
+
+    /// <summary>Karakol: yakalanınca buraya getirilirsin; motor otoparkta, sen kapının önünde bırakılırsın.</summary>
+    public class PoliceStationInfo
+    {
+        public Vector3 entrance, release, scooterSpot;
+        public float releaseYaw, scooterYaw;
+    }
+
+    /// <summary>Tamirhane garajı: motorla içeri girilir, tamir istenir.</summary>
+    public class GarageInfo
+    {
+        public Rect interior;
+        public Vector3 bay;     // motorun durulacağı yer (lift)
+        public Vector3 mechanicPos;
+        public float mechanicYaw;
     }
 
     /// <summary>Restoran önündeki sandalye (akşamları müşteri oturur).</summary>
@@ -81,6 +106,9 @@ namespace Kurye
         public ServicePoint home;
         public HomeInfo homeInfo;
         public readonly List<ServicePoint> mechanics = new List<ServicePoint>();
+        /// <summary>Tamirci garajları (mechanics ile aynı sıra).</summary>
+        public readonly List<GarageInfo> garages = new List<GarageInfo>();
+        public PoliceStationInfo policeStation;
         public readonly List<MarketInfo> markets = new List<MarketInfo>();
         /// <summary>Benzinlikte pompacıların durduğu yerler (pompa adasının yanı) ve baktıkları yön.</summary>
         public readonly List<Vector3> pumpSpots = new List<Vector3>();
@@ -93,6 +121,9 @@ namespace Kurye
         public readonly List<Vector3> busStops = new List<Vector3>();
         public readonly List<float> busStopYaws = new List<float>();
         public readonly List<SeatSpot> seats = new List<SeatSpot>();
+        /// <summary>Plajda havlu üstünde güneşlenenler ve karakolun önündeki polisler.</summary>
+        public readonly List<SeatSpot> sunbathers = new List<SeatSpot>();
+        public readonly List<SeatSpot> stationOfficers = new List<SeatSpot>();
         /// <summary>İnşaatta gündüz çalışan işçilerin yerleri ve yönleri.</summary>
         public readonly List<Vector3> workerSpots = new List<Vector3>();
         public readonly List<float> workerYaws = new List<float>();
@@ -139,6 +170,7 @@ namespace Kurye
                 case Zone.Baglar: return "Bağlar";
                 case Zone.Liman: return "Liman";
                 case Zone.Park: return "Park";
+                case Zone.Sahil: return "Sahil";
                 default: return "?";
             }
         }

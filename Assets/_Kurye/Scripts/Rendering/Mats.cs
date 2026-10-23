@@ -133,6 +133,18 @@ namespace Kurye
             return m;
         }
 
+        /// <summary>Saydam zeminli doku (logo, çıkartma): alfa kanalı kesilir.</summary>
+        public static Material TransparentTextured(Texture tex, Color tint, float smooth = 0.3f)
+        {
+            Init();
+            var m = new Material(transparentBase);
+            SetColor(m, tint);
+            SetSurface(m, smooth, 0f);
+            if (m.HasProperty(BaseMap)) m.SetTexture(BaseMap, tex);
+            if (m.HasProperty(MainTex)) m.SetTexture(MainTex, tex);
+            return m;
+        }
+
         /// <summary>Dokulu malzeme; isteğe bağlı emission haritasıyla (bina pencereleri gece yanar).</summary>
         public static Material Textured(Texture tex, Color tint, Texture emissionMap = null, float smooth = 0.1f)
         {

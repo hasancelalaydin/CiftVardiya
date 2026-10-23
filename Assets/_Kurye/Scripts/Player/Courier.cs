@@ -119,6 +119,22 @@ namespace Kurye
             gm.camRig.FollowScooter();
         }
 
+        /// <summary>Karakol vb.: motoru park edip kuryeyi verilen yere yaya olarak koyar.</summary>
+        public void PlaceOnFoot(Vector3 pos, float yaw)
+        {
+            if (!OnFoot)
+            {
+                OnFoot = true;
+                gm.player.Park(true);
+                avatar.gameObject.SetActive(true);
+                avatar.IgnoreBarriers(gm.city.vehicleBarriers);
+            }
+            SetBoxOpen(false);
+            avatar.Teleport(pos, yaw);
+            avatar.SetCarrying(gm.jobs.HandsJob != null);
+            gm.camRig.FollowAvatar(avatar);
+        }
+
         void Update()
         {
             if (gm == null || !gm.Started) return;

@@ -275,5 +275,31 @@ namespace Kurye
             p.Add(Box(0.5f, 0.33f, 0.28f, 0.2f));
             p.Cut(Box(0.5f, 0.25f, 0.07f, 0.12f, 0.02f));
         });
+
+        /// <summary>Banka: alınlıklı, sütunlu bina.</summary>
+        public static Sprite Bank() => Make("bank", p =>
+        {
+            p.Add(Tri(V(0.12f, 0.66f), V(0.88f, 0.66f), V(0.5f, 0.88f)));
+            p.Cut(Circle(0.5f, 0.74f, 0.04f));
+            p.Add(Box(0.5f, 0.63f, 0.36f, 0.03f));
+            foreach (float x in new[] { 0.24f, 0.41f, 0.59f, 0.76f }) p.Add(Box(x, 0.42f, 0.045f, 0.17f, 0.01f));
+            p.Add(Box(0.5f, 0.2f, 0.38f, 0.05f, 0.015f));
+        });
+
+        /// <summary>Karakol: polis kalkanı.</summary>
+        public static Sprite Shield() => Make("shield", p =>
+        {
+            p.Add(Box(0.5f, 0.62f, 0.3f, 0.22f, 0.05f));
+            p.Add(Tri(V(0.2f, 0.42f), V(0.8f, 0.42f), V(0.5f, 0.1f)));
+            p.Cut(Box(0.5f, 0.52f, 0.035f, 0.17f, 0.01f));
+            p.Cut(Box(0.5f, 0.58f, 0.15f, 0.035f, 0.01f));
+        });
+
+        /// <summary>Haritada işaret: bayrak.</summary>
+        public static Sprite Flag() => Make("flag", p =>
+        {
+            p.Add(Capsule(0.3f, 0.1f, 0.3f, 0.88f, 0.035f));
+            p.Add(Tri(V(0.32f, 0.88f), V(0.32f, 0.5f), V(0.82f, 0.69f)));
+        });
     }
 }

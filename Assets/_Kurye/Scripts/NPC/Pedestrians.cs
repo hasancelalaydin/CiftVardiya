@@ -96,7 +96,7 @@ namespace Kurye
             for (int i = 0; i < city.sidewalkLoops.Count; i++)
             {
                 var z = city.sidewalkLoopZones[i];
-                int w = z == Zone.Carsi ? 5 : z == Zone.Park ? 3 : z == Zone.Sanayi || z == Zone.Liman ? 0 : 1;
+                int w = z == Zone.Carsi ? 5 : z == Zone.Sahil ? 4 : z == Zone.Park ? 3 : z == Zone.Sanayi || z == Zone.Liman ? 0 : 1;
                 for (int k = 0; k < w; k++) weighted.Add(i);
             }
             for (int i = 0; i < count; i++)

@@ -41,7 +41,7 @@ namespace Kurye
         Transform root;
 
         // Ortak malzemeler
-        Material mRoad, mAsphalt, mZebra, mZebraYellow, mWalk, mWalkCarsi, mGrass, mDirt, mRoofFlat, mRoofTile, mTrunk, mDark, mMetal,
+        Material mRoad, mAsphalt, mZebra, mWalk, mWalkCarsi, mGrass, mDirt, mRoofFlat, mRoofTile, mTrunk, mDark, mMetal,
             mHedge, mWater, mSea, mSand, mConcrete, mDoor, mPole, mBench, mFence, mShopGlass, mLampBulb, mMountain, mMountain2, mHill,
             mCobble, mStone, mYellow, mHoarding, mManhole, mBumpStripes, mGlassClear, mCeiling, mWhite, mRed, mBlue, mOrange;
         Material[] mLeaves;
@@ -92,6 +92,7 @@ namespace Kurye
             int cx = bx / 2, cz = bz / 2;
             if (Mathf.Abs(x - cx) <= 1 && Mathf.Abs(z - cz) <= 1) return Zone.Carsi;
             if (x >= bx - 2 && z <= 2) return Zone.Liman;
+            if (IsSahil(x, z)) return Zone.Sahil;
             if (x <= 2 && z <= 3) return Zone.Lale;
             if (x <= 2 && z >= bz - 3) return Zone.Sanayi;
             if (x >= bx - 3 && z >= bz - 3) return Zone.Baglar;
@@ -125,6 +126,7 @@ namespace Kurye
             BuildBusStops();
             BuildParkedCars();
             BuildSurroundings(maxX, maxZ);
+            BuildBeach(maxX, maxZ);
             BuildBoundary(maxX, maxZ);
             BuildTerrainCollider();
 
@@ -154,8 +156,6 @@ namespace Kurye
             mAsphalt.name = "Asfalt";
             mZebra = Mats.Textured(ProcTex.Zebra(), Color.white, null, 0.15f);
             mZebra.name = "YayaGecidi";
-            mZebraYellow = Mats.Textured(ProcTex.Zebra(), Mats.Hex("ffe08a"), null, 0.15f);
-            mZebraYellow.name = "OkulGecidi";
             mWalk = Mats.Textured(ProcTex.Sidewalk(Mats.Hex("b9b4aa"), "walk1"), Color.white);
             mWalk.name = "Kaldirim";
             mWalkCarsi = Mats.Textured(ProcTex.Sidewalk(Mats.Hex("c9a98a"), "walk2"), Color.white);
@@ -421,12 +421,59 @@ namespace Kurye
             go.AddComponent<MeshCollider>().sharedMesh = mesh;
         }
 
+        /// <summary>
+        /// Çapraz bulvarın bağlandığı kavşakta yollar bu kadar geriden başlar: 45° gelen bulvar caddelerin üstüne
+        /// biniyordu (şerit ve kenar çizgileri birbirini kesiyordu). Aradaki alan düz asfalt (<see cref="DiagJunctionPatch"/>).
+        /// </summary>
+        const float DiagTrim = 17f;
+
+        bool DiagNode(int node)
+        {
+            var g = data.roads;
+            if (!g.IsGrid(node)) return false;
+            foreach (int e in g.EdgesAt(node)) if (g.Edge(e).kind == RoadKind.Avenue) return true;
+            return false;
+        }
+
         /// <summary>Kavşakta yolun ne kadar kısaltılacağı (kavşak karesi / T kavşağında ana cadde).</summary>
         float Trim(int node, RoadEdge e)
         {
             var g = data.roads;
             if (!g.IsGrid(node)) return e.kind == RoadKind.Alley ? RoadWidth / 2 : 0f;
-            return e.kind == RoadKind.Avenue ? 3f : RoadWidth / 2;
+            if (DiagNode(node)) return DiagTrim;
+            return RoadWidth / 2;
+        }
+
+        /// <summary>Bulvar kavşağı: kavşak karesinin yanına cadde ağızları (düz asfalt) ve bulvar yönünde üçgen dolgu.</summary>
+        void DiagJunctionPatch(MeshBuilder b, int n)
+        {
+            var g = data.roads;
+            var p = g.Pos(n);
+            p.y = 0.021f;
+            float h = RoadWidth / 2;
+            float uv = (DiagTrim - h) / 8f;
+            foreach (int ei in g.EdgesAt(n))
+            {
+                var e = g.Edge(ei);
+                var d = e.a == n ? e.dir : -e.dir;
+                if (e.kind == RoadKind.Street)
+                {
+                    var left = new Vector3(-d.z, 0, d.x);
+                    Vector3 s = p + d * h, en = p + d * DiagTrim;
+                    b.Quad(s + left * h, en + left * h, en - left * h, s - left * h,
+                        new Vector2(0, 0), new Vector2(uv, 0), new Vector2(uv, 1.75f), new Vector2(0, 1.75f));
+                }
+                else if (e.kind == RoadKind.Avenue)
+                {
+                    float sx = Mathf.Sign(d.x), sz = Mathf.Sign(d.z);
+                    var c0 = p + new Vector3(sx * h, 0, sz * h);
+                    var c1 = p + new Vector3(sx * h, 0, sz * DiagTrim);
+                    var c2 = p + new Vector3(sx * DiagTrim, 0, sz * h);
+                    // yukarı bakan yüz: (c1-c0)x(c2-c0) yukarı değilse sırayı çevir
+                    if (Vector3.Cross(c1 - c0, c2 - c0).y < 0) (c1, c2) = (c2, c1);
+                    b.Tri(c0, c1, c2, new Vector2(0, 0), new Vector2(0, uv), new Vector2(uv, 0));
+                }
+            }
         }
 
         bool Crosswalk(int node)
@@ -461,8 +508,10 @@ namespace Kurye
                 p.y = 0.02f;
                 batch[mAsphalt].Quad(p + new Vector3(-h, 0, -h), p + new Vector3(-h, 0, h), p + new Vector3(h, 0, h), p + new Vector3(h, 0, -h),
                     new Vector2(0, 0), new Vector2(0, 1.75f), new Vector2(1.75f, 1.75f), new Vector2(1.75f, 0));
+                if (DiagNode(n)) DiagJunctionPatch(batch[mAsphalt], n);
             }
 
+            var manholes = new List<Vector3>();
             for (int ei = 0; ei < g.EdgeCount; ei++)
             {
                 var e = g.Edge(ei);
@@ -475,9 +524,9 @@ namespace Kurye
                 float y = e.kind == RoadKind.Alley ? SidewalkTop + 0.015f : e.kind == RoadKind.Avenue ? 0.026f : 0.02f;
                 if (e.kind == RoadKind.Street)
                 {
-                    var zm = SchoolNode(e.a) || SchoolNode(e.b) ? mZebraYellow : mZebra;
-                    if (Crosswalk(e.a)) { Zebra(batch[zm], pa + dir * ta, dir, left, hw, y); ta += 3; }
-                    if (Crosswalk(e.b)) { Zebra(batch[zm], pb - dir * (tb + 3), dir, left, hw, y); tb += 3; }
+                    // okul önündeki geçitler de beyaz (sarıya boyanınca asfaltla birlikte sararıyordu)
+                    if (Crosswalk(e.a)) { Zebra(batch[mZebra], pa + dir * ta, dir, left, hw, y); ta += 3; }
+                    if (Crosswalk(e.b)) { Zebra(batch[mZebra], pb - dir * (tb + 3), dir, left, hw, y); tb += 3; }
                 }
                 var s = pa + dir * ta;
                 var en = pb - dir * tb;
@@ -495,14 +544,22 @@ namespace Kurye
                     float u = L / 8f;
                     batch[mRoad].Quad(s + left * hw, en + left * hw, en - left * hw, s - left * hw,
                         new Vector2(0, 0), new Vector2(u, 0), new Vector2(u, 1), new Vector2(0, 1));
-                    // rögar kapakları
+                    // rögar kapakları: ikisi aynı caddedeyse en az ~%40 boy aralıklı; şehirde birbirine 15 m'den yakın
+                    // kapak yok, okul kasisinin üstüne de denk gelmez
                     if (L > 30f)
                     {
                         int count = Chance(0.6f) ? 1 : 2;
+                        bool school = SchoolNode(e.a) && SchoolNode(e.b);
                         for (int k = 0; k < count; k++)
                         {
-                            var mp = Vector3.Lerp(s, en, R(0.25f, 0.75f)) + left * (Chance(0.5f) ? 1 : -1) * RoadGraph.LaneOffset;
+                            float t = count == 1 ? R(0.3f, 0.7f) : (k == 0 ? R(0.24f, 0.32f) : R(0.68f, 0.76f));
+                            if (school && Mathf.Abs(t - 0.5f) * L < 5f) continue;
+                            var mp = Vector3.Lerp(s, en, t) + left * (Chance(0.5f) ? 1 : -1) * RoadGraph.LaneOffset;
                             mp.y = y + 0.012f;
+                            bool near = false;
+                            foreach (var o in manholes) if ((o - mp).sqrMagnitude < 15f * 15f) near = true;
+                            if (near) continue;
+                            manholes.Add(mp);
                             batch[mManhole].Cylinder(Matrix4x4.Translate(mp), 0.4f, 0.024f, 12);
                             batch[mDark].Cylinder(Matrix4x4.Translate(mp + Vector3.up * 0.013f), 0.28f, 0.004f, 10, true);
                         }
@@ -590,10 +647,12 @@ namespace Kurye
 
             if (x == SchoolBlock.x && z == SchoolBlock.z) SchoolBlockBuild(ctx);
             else if (x == ConstructionSiteBlock.x && z == ConstructionSiteBlock.z) ConstructionBlock(ctx);
+            else if (x == PoliceBlock.x && z == PoliceBlock.z) PoliceStationBlock(ctx);
             else
                 switch (zone)
                 {
                     case Zone.Carsi: CommercialBlock(ctx); break;
+                    case Zone.Sahil: SahilBlock(ctx); break;
                     case Zone.Lale: HouseBlock(ctx, false); break;
                     case Zone.Baglar: HouseBlock(ctx, true); break;
                     case Zone.Sanayi:
@@ -830,6 +889,7 @@ namespace Kurye
             float depth = 13f;
             MarketLots.TryGetValue((ctx.x, ctx.z), out var market);
             bool hasMarket = MarketLots.ContainsKey((ctx.x, ctx.z));
+            bool hasMechanic = MechanicLots.TryGetValue((ctx.x, ctx.z), out var mech);
             for (int side = 0; side < 4; side++)
             {
                 float start = side < 2 ? -Inner : -Inner + depth + 2;
@@ -842,38 +902,22 @@ namespace Kurye
                         WalkInMarket(ctx, lot, Mathf.Min(wdt, 15f), depth, market.name, Mats.Hex(market.color), s);
                         return;
                     }
+                    if (hasMechanic && mech.side == s && mech.idx == i)
+                    {
+                        MechanicGarage(ctx, lot, wdt, depth, s);
+                        return;
+                    }
                     if (Chance(0.06f))
                     {
                         ConstructionLot(ctx, lot, wdt, depth);
                         return;
                     }
-                    var color = Pick(AptColors);
-                    int floors = RI(3, 8);
                     if (Chance(0.3f))
                     {
-                        CommercialBuilding(ctx, lot, wdt, depth, floors, color, s, true);
+                        CommercialBuilding(ctx, lot, wdt, depth, RI(3, 8), Pick(AptColors), s, true);
                         return;
                     }
-                    const float floorH = 3.2f;
-                    float H = floors * floorH + 0.6f;
-                    BeginBuilding(ctx, lot, wdt, 0, depth);
-                    var facade = Facade(color, rnd.Next(3));
-                    ctx.batch[facade].Box(Local(lot, 0, SidewalkTop + H / 2, depth / 2), new Vector3(wdt, H, depth),
-                        new Vector2(1f / 12f, 1f / 12.8f), new Vector2(RI(0, 4) * 0.25f, 0), ctx.batch[mRoofFlat]);
-                    // balkonlar (bazılarında saksı / klima)
-                    if (Chance(0.6f))
-                        for (int f = 1; f < floors; f++)
-                        {
-                            ctx.batch[mConcrete].Box(Local(lot, 0, SidewalkTop + f * floorH + 0.05f, -0.5f), new Vector3(wdt * 0.8f, 0.14f, 1.0f), Vector2.one);
-                            ctx.batch[mFence].Box(Local(lot, 0, SidewalkTop + f * floorH + 0.6f, -0.98f), new Vector3(wdt * 0.8f, 0.05f, 0.05f), Vector2.one);
-                            if (Chance(0.3f)) ctx.batch[mWhite].Box(Local(lot, R(-wdt * 0.3f, wdt * 0.3f), SidewalkTop + f * floorH + 0.45f, -0.3f), new Vector3(0.8f, 0.6f, 0.35f), Vector2.one);
-                        }
-                    Parapet(ctx, lot, wdt, depth, SidewalkTop + H, Mats.Lit(color * 0.85f + new Color(0, 0, 0, 1)));
-                    RoofProps(ctx, lot, wdt, depth, SidewalkTop + H);
-                    AddDoorGeometry(ctx, lot, 0);
-                    AddCollider(ctx, lot, new Vector3(0, SidewalkTop + H / 2, depth / 2), new Vector3(wdt, H, depth));
-                    AddDoor(ctx, lot, s, PointKind.CustomerDoor);
-                    EndRigid(ctx);
+                    Apartment(ctx, lot, wdt, depth, s);
                 });
             }
             // iç bahçe
@@ -885,28 +929,58 @@ namespace Kurye
             }
         }
 
+        /// <summary>Balkonlu apartman (çatıda korkuluk ve ekipman), giriş kapısı müşteri kapısı olur.</summary>
+        void Apartment(Ctx ctx, Matrix4x4 lot, float wdt, float depth, int side)
+        {
+            var color = Pick(AptColors);
+            int floors = RI(3, 8);
+            const float floorH = 3.2f;
+            float H = floors * floorH + 0.6f;
+            BeginBuilding(ctx, lot, wdt, 0, depth);
+            var facade = Facade(color, rnd.Next(3));
+            ctx.batch[facade].Box(Local(lot, 0, SidewalkTop + H / 2, depth / 2), new Vector3(wdt, H, depth),
+                new Vector2(1f / 12f, 1f / 12.8f), new Vector2(RI(0, 4) * 0.25f, 0), ctx.batch[mRoofFlat]);
+            // balkonlar (bazılarında saksı / klima)
+            if (Chance(0.6f))
+                for (int f = 1; f < floors; f++)
+                {
+                    ctx.batch[mConcrete].Box(Local(lot, 0, SidewalkTop + f * floorH + 0.05f, -0.5f), new Vector3(wdt * 0.8f, 0.14f, 1.0f), Vector2.one);
+                    ctx.batch[mFence].Box(Local(lot, 0, SidewalkTop + f * floorH + 0.6f, -0.98f), new Vector3(wdt * 0.8f, 0.05f, 0.05f), Vector2.one);
+                    if (Chance(0.3f)) ctx.batch[mWhite].Box(Local(lot, R(-wdt * 0.3f, wdt * 0.3f), SidewalkTop + f * floorH + 0.45f, -0.3f), new Vector3(0.8f, 0.6f, 0.35f), Vector2.one);
+                }
+            Parapet(ctx, lot, wdt, depth, SidewalkTop + H, Mats.Lit(color * 0.85f + new Color(0, 0, 0, 1)));
+            RoofProps(ctx, lot, wdt, depth, SidewalkTop + H);
+            AddDoorGeometry(ctx, lot, 0);
+            AddCollider(ctx, lot, new Vector3(0, SidewalkTop + H / 2, depth / 2), new Vector3(wdt, H, depth));
+            AddDoor(ctx, lot, side, PointKind.CustomerDoor);
+            EndRigid(ctx);
+        }
+
         // --- Lale / Bağlar: bahçeli evler ve villalar (Bağlar tepede)
         void HouseBlock(Ctx ctx, bool villa)
         {
             GroundPatch(ctx, mGrass, ctx.c + Vector3.up * 0.1f, new Vector2(Inner * 2, Inner * 2), 0.04f, new Vector2(0.1f, 0.1f));
             float depth = villa ? 11f : 9f;
             float setback = villa ? 5f : 3.5f;
-            bool homePlaced = false;
+            bool home = IsHomeBlock(ctx.x, ctx.z);
             for (int side = 0; side < 4; side++)
             {
+                // evin bloğunda doğu kenarı tamamen oyuncunun apartmanı (Nuri Bey Apt.)
+                if (home && side == 3)
+                {
+                    ApartmentHome(ctx, LotAt(ctx, 3, 0f), setback, 3);
+                    continue;
+                }
                 float start = side < 2 ? -Inner : -Inner + depth + setback + 1;
                 float end = side < 2 ? Inner : Inner - depth - setback - 1;
                 int s = side;
                 LayLots(ctx, side, start, end, villa ? 15f : 10f, villa ? 22f : 13f, villa ? 6f : 3f, depth + setback, (lot, wdt, i) =>
-                {
-                    bool isHome = !homePlaced && IsHomeBlock(ctx.x, ctx.z) && s == 3 && i == 1;
-                    if (isHome) homePlaced = true;
-                    House(ctx, lot, wdt, depth, setback, villa, s, isHome);
-                });
+                    House(ctx, lot, wdt, depth, setback, villa, s));
             }
             for (int i = 0; i < (villa ? 7 : 4); i++)
             {
                 var tp = ctx.c + new Vector3(R(-10, 10), 0.1f, R(-10, 10));
+                if (home && tp.x - ctx.c.x > 6.5f) continue;
                 if (!Blocked(tp, 1.5f)) Tree(ctx, tp, R(1f, 1.6f));
             }
             if (villa && Chance(0.6f))
@@ -928,13 +1002,8 @@ namespace Kurye
             }
         }
 
-        void House(Ctx ctx, Matrix4x4 lot, float wdt, float depth, float setback, bool villa, int side, bool isHome)
+        void House(Ctx ctx, Matrix4x4 lot, float wdt, float depth, float setback, bool villa, int side)
         {
-            if (isHome)
-            {
-                WalkInHome(ctx, lot, wdt, depth, setback, side);
-                return;
-            }
             int floors = villa ? 2 : RI(1, 3);
             float floorH = 3f;
             float H = floors * floorH;
@@ -1248,6 +1317,7 @@ namespace Kurye
                 kind = PointKind.GasStation, name = "Benzinlik", zone = ctx.zone,
                 position = c + new Vector3(-6, 0.14f, -3.2f), facing = Vector3.back, street = StreetFor(ctx, 0)
             };
+            GasDecor(ctx);
         }
 
         // ------------------------------------------------------------------ Sokak eşyaları
@@ -1374,8 +1444,6 @@ namespace Kurye
             batch[mSand].Box(Matrix4x4.Translate(new Vector3(beachX + 25, 0.03f, (cz1 + zs1) / 2)), new Vector3(50, 0.06f, zs1 - cz1), Vector2.one);
             batch[mConcrete].Box(Matrix4x4.Translate(new Vector3(beachX + 6, 0.6f, pitch * 0.9f)), new Vector3(12, 1.2f, pitch * 1.6f), Vector2.one);
             batch[mSea].Quad(new Vector3(beachX + 50, -0.2f, -1200), new Vector3(beachX + 50, -0.2f, 1800), new Vector3(beachX + 2400, -0.2f, 1800), new Vector3(beachX + 2400, -0.2f, -1200));
-            for (int i = 0; i < 18; i++)
-                Cypress(batch, new Vector3(beachX + R(30, 46), 0.05f, R(pitch * 3.5f, maxZ + 50)), R(0.9f, 1.2f));
 
             // şehir çevresinde ağaç kuşağı ve tepeler
             for (int i = 0; i < 160; i++)

@@ -12,9 +12,36 @@
    - Hub Microsoft Store sürümüyse ve editör "No valid Unity Editor license" derse: lisans dosyasını
      `%LOCALAPPDATA%\Packages\UnityTechnologies.UnityHub_*\LocalCache\Local\Unity\licenses` → `%LOCALAPPDATA%\Unity\licenses` kopyala.
 
-# Kaldığımız yer (23.10.2026 gece, masaüstü) — dal: fix/remove-iap-package
+# Kaldığımız yer (24.10.2026, masaüstü) — dal: fix/remove-iap-package
 
-## Bu oturumda yapıldı (masaüstü PC, RTX 4060)
+## 18 maddelik istek (bu oturum)
+- Yol: okul önü geçitleri de beyaz; çapraz bulvar kavşaklarında yollar 17 m geriden başlar, arası düz asfalt
+  (`DiagTrim`, `DiagJunctionPatch`) — bulvar çizgileri caddelerin üstüne binmiyor.
+- Köprü: dere duvarı ve kenar taşı cadde geçişlerinde yolun altında kalıyor (yolda iki şerit görünmüyor).
+- Kasis artık tetik bölgesi (`SpeedBump`): sarsıntı + hız %20 düşer, motor hasarı en fazla %5.
+- Rögar kapakları: aynı caddede %24-32 ve %68-76, şehirde birbirine 15 m'den yakın kapak yok.
+- Havada asılı lamba: ara sokak ampul ipleri avlunun üstünden geçiyordu; artık sadece iki yanında bina olan yerde.
+- Polis kovalarken bina/direk içine giremez (`RoadVehicle.solidGuard` + `CheckBox`), doğrudan sürmeden önce
+  araç genişliğinde `SphereCast`; takılırsa rota yeniler, 2.5 sn çıkamazsa en yakın şeride alınır.
+- Sahil (doğu, `Zone.Sahil`, bloklar x 7-8 / z 3-5): 9-17 katlı kuleler (kaide dükkân ya da camlı lobi, helipad/anten),
+  avluda havuz. Kumsalda yürüyüş yolu (yaya halkası), palmiyeler, şemsiye/şezlong, cankurtaran kulesi, voleybol,
+  Plaj Büfe (kapıdan alışveriş), iskele ve yelkenliler, güneşlenenler; plaj müşterileri (şemsiye no) ve gece teslim noktaları.
+- Trafik 40 → 62 araç: motosiklet, kurye motoru (farklı renk çantalı), pikap, dolmuş eklendi.
+- Yakalanma: ceza en az 500 TL; karakola götürülürsün (2 saat geçer), kapının önünde yaya bırakılırsın,
+  motor otoparkta sarı MOTOR yerinde (`PoliceStationBlock` blok (5,6), `GameManager.TakeToStation`). Rüşvette yerinde kalırsın.
+- Motor itilirken sürücü iner, gidondan tutup yanında yürür (`ScooterController.UpdatePusher`).
+- Telefon > Banka: 250/500/1000 kredi (limit 500 + seviye x 250, en çok 3000), borç %20 fazlası; 100/500/tamamı öde.
+- Benzinlik: oto yıkama, hava-su, tüp kafesi, buz dolabı, otomat, ATM, yağ rafı, park yerleri, yön okları, ikinci tabela.
+- Paket sağ elde bacağın yanında (kolla sallanır). Motor çantası turuncu, beyaz rozet içinde motor logosu (yazısız).
+- Harita: sol tık işaret koy (GPS sarı rota, 3D işaret), sağ tık / işarete tık kaldır; varınca kalkar. Karakol simgesi.
+- Tamirhane garajı (`MechanicGarage`, bloklar (2,5) ve (6,4)): motorla içeri girilir, lift bölmesinde E ile ustaya
+  tamir ettirilir, usta çalışır. Eski vitrinli tamirciler kaldırıldı.
+- Ev: Nuri Bey Apt. (blok (1,1) doğu kenarı), 2. kat daire; iki kollu merdiven (rampa çarpışmalı), daire kapısı E ile
+  açılır/kapanır (`HomeDoor`), zeminde garaj kapısı.
+- Otomatik test yeni kontrolleri: kasis hasarı, itme, paket pozu, çanta logosu, sahil, apartman, kapı ve merdiven,
+  tamirhane içi, karakol, banka, harita işareti.
+
+## Önceki oturum (masaüstü PC, RTX 4060)
 - Laptoptaki son iki değişiklik test edildi: kask vizörü ve tepe (Yokuş: arazi farkı 0,04 m) düzgün; otomatik test 0 hata.
 - Performans (asıl sorun çizim çağrısı sayısıydı, üçgen değil):
   - `Rendering/Palette.cs`: düz renkli (Mats.Lit) tüm geometri tek palet dokusundan renk alır; `BatchSet.Flush` bunları

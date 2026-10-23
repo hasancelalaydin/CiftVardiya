@@ -171,6 +171,10 @@ namespace Kurye
             "Uykusuz kalırsan gözlerin kararır. Evde yatağa yat veya bir kahve iç.",
             "Bağlar tepesinin yokuşları zorlu ama kestirme. Çapraz bulvar da doğuya hızlı gider.",
             "Okul bölgesinde yavaş ol: yolda kasisler var.",
+            "Para bitince telefondaki Banka'dan kredi çekebilirsin; geri öderken %20 fazlası gider.",
+            "Haritaya tıklayıp işaret koy: GPS seni oraya götürür.",
+            "Gece yakalanırsan 500 TL ceza ve karakol var. Motorunu karakolun otoparkından alırsın.",
+            "Doğudaki Sahil'de plaj ve gökdelenler var; şemsiyedeki müşterilere de paket gider.",
         };
 
         public void ShowMainMenu(bool hasSave, Action onStart)

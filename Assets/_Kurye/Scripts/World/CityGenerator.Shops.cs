@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Kurye
 {
-    /// <summary>Dükkânlar (vitrin, tente, dış eşyalar), restoran masaları, tamirciler, içine girilen marketler ve ev.</summary>
+    /// <summary>Dükkânlar (vitrin, tente, dış eşyalar), restoran masaları ve içine girilen marketler.</summary>
     public partial class CityGenerator
     {
         static readonly (string name, Color color, string[] menu)[] RestaurantDefs =
@@ -90,26 +90,11 @@ namespace Kurye
                 usedBlocks.Add(blockKey);
                 chosen.Add(idx);
             }
-            // tamirciler: kuzeybatı (sanayiye yakın) ve doğu, restoran olmayan dükkânlardan
-            var mechanicIdx = new HashSet<int>();
-            foreach (var target in new[] { new Vector3(1.5f * pitch, 0, 6.5f * pitch), new Vector3(7.5f * pitch, 0, 5.5f * pitch) })
-            {
-                int best = -1;
-                float bd = float.MaxValue;
-                for (int i = 0; i < storefronts.Count; i++)
-                {
-                    if (chosen.Contains(i) || mechanicIdx.Contains(i)) continue;
-                    float d = (storefronts[i].m.MultiplyPoint3x4(Vector3.zero) - target).sqrMagnitude;
-                    if (d < bd) { bd = d; best = i; }
-                }
-                if (best >= 0) mechanicIdx.Add(best);
-            }
-
             int r = 0;
             for (int i = 0; i < storefronts.Count; i++)
             {
                 var sf = storefronts[i];
-                bool isRest = chosen.Contains(i), isMech = mechanicIdx.Contains(i);
+                bool isRest = chosen.Contains(i);
                 string title, kind;
                 Color color;
                 BeginRigid(ctx, sf.baseY);
@@ -127,19 +112,6 @@ namespace Kurye
                         position = front, facing = sf.m.MultiplyVector(Vector3.back), street = sf.street, number = sf.number
                     });
                     RestaurantSeating(ctx, sf, color);
-                }
-                else if (isMech)
-                {
-                    title = "MOTOR TAMİR";
-                    color = Mats.Hex("e67e22");
-                    kind = "tamir";
-                    var sp = new ServicePoint
-                    {
-                        kind = PointKind.Mechanic, name = "Motor Tamircisi", zone = sf.zone, brand = color,
-                        position = front, facing = sf.m.MultiplyVector(Vector3.back), street = sf.street, number = sf.number
-                    };
-                    data.mechanics.Add(sp);
-                    MechanicProps(ctx, sf);
                 }
                 else
                 {
@@ -247,26 +219,6 @@ namespace Kurye
                 b[mStone].Box(Matrix4x4.Translate(pp), new Vector3(0.6f, 0.6f, 0.6f), new Vector2(0.5f, 1f));
                 b[mLeaves[rnd.Next(mLeaves.Length)]].Blob(Matrix4x4.Translate(pp + Vector3.up * 0.55f), new Vector3(0.45f, 0.5f, 0.45f), rnd.Next(), 0.2f);
             }
-        }
-
-        void MechanicProps(Ctx ctx, Storefront sf)
-        {
-            var b = ctx.batch;
-            var tire = Mats.Lit(Mats.Hex("1a1a1a"), 0.2f);
-            for (int s = 0; s < 3; s++)
-            {
-                var tp = sf.m.MultiplyPoint3x4(new Vector3(-sf.width / 2 + 0.7f + s * 0.75f, SidewalkTop, -0.7f));
-                int h = RI(2, 5);
-                for (int k = 0; k < h; k++)
-                    b[tire].Cylinder(Matrix4x4.Translate(tp + Vector3.up * (0.12f + k * 0.22f)), 0.33f, 0.21f, 10);
-            }
-            var dp = sf.m.MultiplyPoint3x4(new Vector3(sf.width / 2 - 0.6f, SidewalkTop + 0.45f, -0.6f));
-            b[mBlue].Cylinder(Matrix4x4.Translate(dp), 0.3f, 0.9f, 10);
-            b[mRed].Box(Matrix4x4.Translate(dp + new Vector3(0, -0.25f, 0) + sf.m.MultiplyVector(Vector3.left) * 0.8f), new Vector3(0.6f, 0.4f, 0.35f), Vector2.one);
-            // sökülmüş motor parçası ve kriko
-            var jp = sf.m.MultiplyPoint3x4(new Vector3(0.8f, SidewalkTop + 0.2f, -1.2f));
-            b[mMetal].Box(Matrix4x4.Translate(jp), new Vector3(0.6f, 0.4f, 0.5f), Vector2.one);
-            b[Mats.Lit(Mats.Hex("6f7780"), 0.6f, 0.2f)].Box(Matrix4x4.Translate(jp + Vector3.up * 0.4f), new Vector3(0.5f, 0.35f, 0.9f), Vector2.one);
         }
 
         void ShopProps(Ctx ctx, Storefront sf, string kind, Color color)
@@ -571,145 +523,6 @@ namespace Kurye
             info.floorY = (rigidBase ?? 0f) + fy;
             data.markets.Add(info);
             EndRigid(ctx);
-        }
-
-        /// <summary>
-        /// Oyuncunun evi: içine girilir. Yatak (uyku), buzdolabı (yemek), bilgisayar (garaj / yükseltmeler, kayıt).
-        /// </summary>
-        void WalkInHome(Ctx ctx, Matrix4x4 lot, float wdt, float depth, float setback, int side)
-        {
-            float bw = Mathf.Clamp(wdt, 9f, 11f);
-            const float H = 3.1f, wallT = 0.22f, step = 0.18f;
-            float fy = SidewalkTop + step;
-            float z0 = setback, z1 = setback + depth;
-            BeginBuilding(ctx, lot, bw, z0, z1);
-            var b = ctx.batch;
-            var facade = Facade(Mats.Hex("f3d9a4"), 1);
-            var inner = Mats.Lit(Mats.Hex("efe7d6"));
-            var floorMat = Mats.Textured(ProcTex.WoodFloor(), Color.white, null, 0.3f);
-            Vector2 fuv = new Vector2(1f / 12f, 1f / 12f);
-
-            b[floorMat].Box(Local(lot, 0, SidewalkTop + step / 2, (z0 + z1) / 2), new Vector3(bw, step, depth), new Vector2(0.5f, 0.5f));
-            AddCollider(ctx, lot, new Vector3(0, fy / 2, (z0 + z1) / 2), new Vector3(bw, fy, depth));
-            // dış duvarlar (cephe) + iç yüz (sıva)
-            void Wall(float x, float z, float sx, float sz)
-            {
-                b[facade].Box(Local(lot, x, SidewalkTop + H / 2, z), new Vector3(sx, H, sz), fuv);
-                AddCollider(ctx, lot, new Vector3(x, SidewalkTop + H / 2, z), new Vector3(sx, H, sz));
-            }
-            Wall(0, z1 - wallT / 2, bw, wallT);
-            Wall(-bw / 2 + wallT / 2, (z0 + z1) / 2, wallT, depth);
-            Wall(bw / 2 - wallT / 2, (z0 + z1) / 2, wallT, depth);
-            float doorW = 1.2f;
-            float segW = (bw - doorW) / 2;
-            Wall(-bw / 2 + segW / 2, z0 + wallT / 2, segW, wallT);
-            Wall(bw / 2 - segW / 2, z0 + wallT / 2, segW, wallT);
-            b[facade].Box(Local(lot, 0, SidewalkTop + 2.4f + (H - 2.4f) / 2, z0 + wallT / 2), new Vector3(doorW, H - 2.4f, wallT), fuv);
-            // iç sıva (içerden duvarlar düz renk)
-            b[inner].Box(Local(lot, 0, fy + (H - step) / 2, z1 - wallT - 0.01f), new Vector3(bw - wallT * 2, H - step, 0.02f), Vector2.one);
-            b[inner].Box(Local(lot, -bw / 2 + wallT + 0.01f, fy + (H - step) / 2, (z0 + z1) / 2), new Vector3(0.02f, H - step, depth - wallT * 2), Vector2.one);
-            b[inner].Box(Local(lot, bw / 2 - wallT - 0.01f, fy + (H - step) / 2, (z0 + z1) / 2), new Vector3(0.02f, H - step, depth - wallT * 2), Vector2.one);
-            // kapı kasası, açık kapı kanadı
-            b[mDoor].Box(Local(lot, -doorW / 2 - 0.05f, SidewalkTop + 1.2f, z0 + wallT + 0.5f), new Vector3(0.06f, 2.3f, 1.0f), Vector2.one);
-            b[mDark].Box(Local(lot, 0, SidewalkTop + 2.45f, z0 - 0.45f), new Vector3(1.9f, 0.1f, 0.9f), Vector2.one);
-            VehicleBarrier(ctx, lot, 0, z0 - 0.3f, doorW + 0.3f);
-
-            // tavan ve beşik çatı
-            b[mCeiling].Box(Local(lot, 0, SidewalkTop + H - 0.05f, (z0 + z1) / 2), new Vector3(bw - wallT, 0.1f, depth - wallT), Vector2.one, default, null, true);
-            b[mRoofTile].GableRoof(Local(lot, 0, SidewalkTop + H, (z0 + z1) / 2), bw, depth, 2.4f);
-            b[mRoofTile].Box(Local(lot, bw * 0.25f, SidewalkTop + H + 1.6f, z0 + depth * 0.65f), new Vector3(0.6f, 1.6f, 0.6f), Vector2.one);
-
-            // mobilyalar (iç: x [-bw/2+wallT, bw/2-wallT], z [z0+wallT, z1-wallT])
-            float xa = -bw / 2 + wallT, xb = bw / 2 - wallT, za = z0 + wallT, zb = z1 - wallT;
-            var wood = Mats.Lit(Mats.Hex("8a5a35"), 0.3f);
-            var white = mWhite;
-            void Piece(Material m, float x, float y, float z, float sx, float sy, float sz, bool col = false)
-            {
-                b[m].Box(Local(lot, x, fy + y, z), new Vector3(sx, sy, sz), Vector2.one);
-                if (col) AddCollider(ctx, lot, new Vector3(x, fy + y, z), new Vector3(sx, sy, sz));
-            }
-            // yatak (arka sol)
-            float bedX = xa + 0.85f, bedZ = zb - 1.05f;
-            Piece(wood, bedX, 0.2f, bedZ, 1.6f, 0.4f, 2.0f, true);
-            Piece(white, bedX, 0.48f, bedZ, 1.5f, 0.18f, 1.9f);
-            Piece(Mats.Lit(Mats.Hex("2e6fd6"), 0.3f), bedX, 0.6f, bedZ - 0.3f, 1.54f, 0.06f, 1.25f);
-            Piece(white, bedX, 0.64f, zb - 0.3f, 0.7f, 0.12f, 0.35f);
-            Piece(wood, bedX, 0.55f, zb - 0.02f, 1.6f, 1.1f, 0.06f);
-            Piece(wood, bedX + 1.1f, 0.25f, zb - 0.25f, 0.45f, 0.5f, 0.4f);
-            Piece(Mats.Emissive(Mats.Hex("fff2c8"), Mats.Hex("ffd27a"), 0.8f), bedX + 1.1f, 0.65f, zb - 0.25f, 0.18f, 0.25f, 0.18f);
-            // dolap (arka sağ)
-            Piece(wood, xb - 0.95f, 1.1f, zb - 0.32f, 1.8f, 2.2f, 0.6f, true);
-            Piece(mDark, xb - 0.95f, 1.1f, zb - 0.63f, 0.02f, 2.0f, 0.02f);
-            // mutfak tezgâhı ve buzdolabı (sağ duvar)
-            float kz = za + depth * 0.45f;
-            Piece(Mats.Lit(Mats.Hex("dcd6cc")), xb - 0.32f, 0.45f, kz, 0.6f, 0.9f, 2.4f, true);
-            Piece(Mats.Lit(Mats.Hex("2b2d31"), 0.6f), xb - 0.32f, 0.92f, kz, 0.62f, 0.04f, 2.42f);
-            Piece(mMetal, xb - 0.32f, 0.95f, kz + 0.5f, 0.4f, 0.04f, 0.5f);
-            float frZ = kz - 1.6f;
-            Piece(white, xb - 0.37f, 0.9f, frZ, 0.7f, 1.8f, 0.7f, true);
-            Piece(mMetal, xb - 0.74f, 1.1f, frZ - 0.2f, 0.03f, 0.5f, 0.04f);
-            // masa + sandalyeler
-            float tx = xb - 2.4f, tz = za + 2.6f;
-            Piece(wood, tx, 0.73f, tz, 1.1f, 0.05f, 0.8f, true);
-            foreach (float sx in new[] { -0.45f, 0.45f })
-            foreach (float sz in new[] { -0.32f, 0.32f })
-                Piece(wood, tx + sx, 0.36f, tz + sz, 0.05f, 0.72f, 0.05f);
-            foreach (float sz in new[] { -0.7f, 0.7f })
-            {
-                Piece(Mats.Lit(Mats.Hex("3a2a1a")), tx, 0.45f, tz + sz, 0.42f, 0.05f, 0.42f);
-                Piece(Mats.Lit(Mats.Hex("3a2a1a")), tx, 0.72f, tz + sz * 1.27f, 0.42f, 0.5f, 0.04f);
-            }
-            // kanepe, sehpa, televizyon (sol taraf, önde)
-            float sofaZ = za + 1.9f;
-            var sofaM = Mats.Lit(Mats.Hex("8c3b2e"), 0.2f);
-            Piece(sofaM, xa + 0.45f, 0.22f, sofaZ, 0.8f, 0.44f, 2.0f, true);
-            Piece(sofaM, xa + 0.12f, 0.6f, sofaZ, 0.22f, 0.7f, 2.0f);
-            Piece(sofaM, xa + 0.45f, 0.48f, sofaZ - 1.0f, 0.8f, 0.3f, 0.2f);
-            Piece(sofaM, xa + 0.45f, 0.48f, sofaZ + 1.0f, 0.8f, 0.3f, 0.2f);
-            Piece(wood, xa + 1.55f, 0.22f, sofaZ, 0.6f, 0.44f, 1.0f);
-            Piece(mDark, xa + 2.7f, 0.25f, sofaZ, 0.4f, 0.5f, 1.4f, true);
-            Piece(mDark, xa + 2.72f, 0.95f, sofaZ, 0.06f, 0.75f, 1.3f);
-            Piece(Mats.Emissive(Mats.Hex("1d3550"), Mats.Hex("3f7fbf"), 0.7f), xa + 2.68f, 0.95f, sofaZ, 0.02f, 0.66f, 1.2f);
-            // çalışma masası ve dizüstü bilgisayar (ön sağ)
-            float dx = xb - 0.7f, dz = za + 0.42f;
-            Piece(wood, dx, 0.73f, dz, 1.2f, 0.05f, 0.6f, true);
-            Piece(wood, dx - 0.55f, 0.36f, dz, 0.05f, 0.72f, 0.55f);
-            Piece(wood, dx + 0.55f, 0.36f, dz, 0.05f, 0.72f, 0.55f);
-            Piece(mDark, dx, 0.77f, dz + 0.05f, 0.4f, 0.03f, 0.28f);
-            b[Mats.Emissive(Mats.Hex("2a4a6a"), Mats.Hex("7fc0ff"), 0.8f)].Box(lot * Matrix4x4.TRS(new Vector3(dx, fy + 0.92f, dz - 0.1f), Quaternion.Euler(-10, 0, 0), Vector3.one), new Vector3(0.4f, 0.27f, 0.02f), Vector2.one);
-            // halı, tavan lambası
-            Piece(Mats.Lit(Mats.Hex("b5523b"), 0.1f), (xa + xb) / 2 - 0.5f, 0.005f, (za + zb) / 2, 2.4f, 0.01f, 1.8f);
-            Piece(Mats.Emissive(Color.white, Mats.Hex("fff1d6"), 1.2f), 0, H - step - 0.12f, (za + zb) / 2, 0.6f, 0.06f, 0.6f);
-            InteriorLight(lot, new Vector3(0, SidewalkTop + H - 0.5f, (z0 + z1) / 2), 9f, 6f);
-
-            // garaj ve tabela
-            b[Mats.Lit(Mats.Hex("d8d2c4"))].Box(Local(lot, bw / 2 + 2.2f, SidewalkTop + 1.5f, z0 + 3), new Vector3(4.2f, 3f, 6f), Vector2.one);
-            b[mDark].Box(Local(lot, bw / 2 + 2.2f, SidewalkTop + 1.3f, z0 - 0.02f), new Vector3(3.4f, 2.5f, 0.1f), Vector2.one);
-            AddCollider(ctx, lot, new Vector3(bw / 2 + 2.2f, SidewalkTop + 1.5f, z0 + 3), new Vector3(4.2f, 3f, 6f));
-            var signM = Mats.NewEmissive(Mats.Hex("2f6fd6"), Color.black);
-            data.neonMats.Add(signM);
-            data.neonColors.Add(Mats.Hex("4f8fff"));
-            b[signM].Box(Local(lot, 0, SidewalkTop + 2.75f, z0 - 0.2f), new Vector3(2.2f, 0.5f, 0.1f), Vector2.one);
-            var label = Label(root, "EVİM", lot.MultiplyPoint3x4(new Vector3(0, SidewalkTop + 2.75f, z0 - 0.27f)),
-                Quaternion.LookRotation(-lot.MultiplyVector(Vector3.back)), 0.06f, Color.white);
-            label.name = "EvTabela";
-
-            data.homeInfo = new HomeInfo
-            {
-                interior = WorldRect(lot, xa, xb, za, zb),
-                floorY = (rigidBase ?? 0f) + fy,
-                door = WP(lot, 0, SidewalkTop, z0 - 1.2f),
-                bed = WP(lot, bedX + 1.25f, fy, bedZ - 0.3f),
-                fridge = WP(lot, xb - 1.45f, fy, frZ),
-                laptop = WP(lot, dx, fy, dz + 0.95f),
-                garageDoor = WP(lot, bw / 2 + 2.2f, SidewalkTop, z0 - 1.3f)
-            };
-            EndRigid(ctx);
-
-            HouseGarden(ctx, lot, wdt, setback, false);
-            var sp = AddDoor(ctx, lot, side, PointKind.Home);
-            sp.name = "Evin";
-            data.home = sp;
         }
     }
 

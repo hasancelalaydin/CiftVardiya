@@ -189,6 +189,26 @@ namespace Kurye
                 var rig = Builders.Person(root, pos, yaw, r, rest.brand, r.Next(2) == 0, Color.white);
                 rig.gameObject.AddComponent<IdleNpc>().rig = rig;
             }
+            // karakol önündeki polisler
+            foreach (var o in city.stationOfficers)
+            {
+                var rig = Builders.Person(root, o.position, o.yaw, r, Mats.Hex("1d3f8f"), true, Mats.Hex("15264f"));
+                rig.gameObject.AddComponent<IdleNpc>().rig = rig;
+            }
+            // tamirhane ustaları (tamir sırasında çalışır)
+            foreach (var gi in city.garages)
+            {
+                var rig = Builders.Person(root, gi.mechanicPos, gi.mechanicYaw, r, Mats.Hex("2f4f6f"), true, Mats.Hex("e67e22"));
+                rig.gameObject.AddComponent<GarageMechanic>().rig = rig;
+            }
+            // plajda havlu üstünde güneşlenenler
+            foreach (var s in city.sunbathers)
+            {
+                var rig = Builders.Person(root, s.position, s.yaw, r);
+                // sırtüstü yatar: gövdenin sırtı kökün ~0.13 m altında kalır
+                rig.transform.rotation = Quaternion.Euler(0, s.yaw, 0) * Quaternion.Euler(-90f, 0, 0);
+                rig.transform.position = s.position + Vector3.up * 0.04f;
+            }
         }
 
         void BuildUI()
@@ -266,6 +286,17 @@ namespace Kurye
         void Update()
         {
             player.SetHeadlight(time.NightLevel);
+            // işarete varınca kaldır
+            if (Waypoint != null)
+            {
+                var d = PlayerPos - Waypoint.position;
+                d.y = 0;
+                if (d.sqrMagnitude < 12f * 12f)
+                {
+                    ClearWaypoint();
+                    GameEvents.RaiseNotice("İşaretlediğin yere vardın.", NoticeType.Good);
+                }
+            }
         }
 
         void OnShift(Shift s)
@@ -285,6 +316,8 @@ namespace Kurye
             {
                 GameEvents.RaiseBanner("GÜNDÜZ VARDİYASI", Mats.Hex("ffd25a"));
                 PushMessage("Paketçi", "Günaydın! Siparişler açıldı.", false);
+                if (profile.loanDebt > 0)
+                    PushMessage("Kent Bankası", $"Kredi borcun {profile.loanDebt} TL. Telefon > Banka'dan ödeyebilirsin.", false);
             }
         }
 
@@ -312,6 +345,64 @@ namespace Kurye
             profile.money -= amount;
             GameEvents.RaiseStatsChanged();
             return true;
+        }
+
+        // ------------------------------------------------------------------ banka
+
+        /// <summary>Kredi çek: para hemen hesaba geçer, borca %20 fazlasıyla yazılır.</summary>
+        public bool TakeLoan(int amount)
+        {
+            if (amount <= 0 || amount > profile.LoanAvailable)
+            {
+                GameEvents.RaiseNotice($"Kredi limitin yetmiyor (kalan {UIKit.Money(profile.LoanAvailable)}).", NoticeType.Bad);
+                return false;
+            }
+            int owed = Mathf.RoundToInt(amount * (1f + PlayerProfile.LoanInterest));
+            profile.money += amount;
+            profile.loanDebt += owed;
+            AudioSynth.PlayUI(AudioSynth.Cash(), 0.3f);
+            GameEvents.RaiseNotice($"Kredi çekildi: +{amount} TL. Geri ödeme {owed} TL.", NoticeType.Good);
+            GameEvents.RaiseStatsChanged();
+            return true;
+        }
+
+        /// <summary>Borç öde (en fazla eldeki para ve kalan borç kadar). Ödenen tutarı döndürür.</summary>
+        public int RepayLoan(int amount)
+        {
+            int pay = Mathf.Min(amount, Mathf.Min(profile.loanDebt, profile.money));
+            if (pay <= 0)
+            {
+                GameEvents.RaiseNotice(profile.loanDebt <= 0 ? "Bankaya borcun yok." : "Ödeme için paran yok.", NoticeType.Info);
+                return 0;
+            }
+            profile.money -= pay;
+            profile.loanDebt -= pay;
+            AudioSynth.PlayUI(AudioSynth.Cash(), 0.3f);
+            GameEvents.RaiseNotice(profile.loanDebt > 0 ? $"Borç ödendi: -{pay} TL. Kalan {profile.loanDebt} TL." : "Kredi borcun bitti!", NoticeType.Good);
+            GameEvents.RaiseStatsChanged();
+            return pay;
+        }
+
+        // ------------------------------------------------------------------ harita işareti
+
+        /// <summary>Oyuncunun haritada koyduğu işaret (iş yokken GPS buraya rota çizer).</summary>
+        public ServicePoint Waypoint { get; private set; }
+        WorldMarker waypointMarker;
+
+        public void SetWaypoint(Vector3 world)
+        {
+            world.y = CityTerrain.Height(world) + 0.1f;
+            Waypoint = new ServicePoint { kind = PointKind.DropSpot, name = "İşaret", position = world, facing = Vector3.forward, street = "Haritadaki işaret" };
+            if (waypointMarker != null) Destroy(waypointMarker.gameObject);
+            waypointMarker = WorldMarker.Create(transform, world, Mats.Hex("ffd43b"), "İŞARET");
+            AudioSynth.PlayUI(AudioSynth.Ding(), 0.2f, 0.5f);
+        }
+
+        public void ClearWaypoint()
+        {
+            Waypoint = null;
+            if (waypointMarker != null) Destroy(waypointMarker.gameObject);
+            waypointMarker = null;
         }
 
         public void ChargeRent(int rent)
@@ -361,9 +452,12 @@ namespace Kurye
 
         // ------------------------------------------------------------------ polis
 
+        /// <summary>Gece yakalanma cezası (para yetmezse hesap ekside kalır; bankadan kredi çekilebilir).</summary>
+        public const int BustFine = 500;
+
         public void Busted()
         {
-            int fine = Mathf.Max(150, Mathf.RoundToInt(profile.money * 0.25f));
+            int fine = Mathf.Max(BustFine, Mathf.RoundToInt(profile.money * 0.2f));
             int bribe = Mathf.RoundToInt(fine * 0.7f);
             player.Stop();
             bool canBribe = mods.canBribe && profile.money >= bribe;
@@ -381,11 +475,35 @@ namespace Kurye
                     AddRep(-5);
                     AddTrust(-10);
                     profile.busts++;
-                    GameEvents.RaiseNotice($"Ceza ödendi: -{fine} TL. Pakete el konuldu.", NoticeType.Bad);
+                    TakeToStation(fine);
                 }
                 police.ClearHeat();
                 GameEvents.RaiseStatsChanged();
             });
+        }
+
+        /// <summary>
+        /// Karakola götürülme: ifade için 2 saat geçer; motor karakol otoparkına park edilir (kontak kapalı),
+        /// kurye karakolun kapısının önünde yaya olarak serbest bırakılır.
+        /// </summary>
+        public void TakeToStation(int fine)
+        {
+            var st = city.policeStation;
+            if (st == null)
+            {
+                GameEvents.RaiseNotice($"Ceza ödendi: -{fine} TL. Pakete el konuldu.", NoticeType.Bad);
+                return;
+            }
+            police.EndChase(false);
+            player.Teleport(st.scooterSpot, st.scooterYaw);
+            player.StopEngine();
+            courier.PlaceOnFoot(st.release, st.releaseYaw);
+            time.SkipTo((profile.hour + 2f) % 24f);
+            hud?.Fade(2.5f);
+            GameEvents.RaiseBanner("KARAKOL", Mats.Hex("4f8fff"));
+            PushMessage("Çınarlı Karakolu", $"İfaden alındı, {fine} TL para cezası kesildi ve pakete el konuldu. Motorun karakol otoparkında (sarı MOTOR yeri). Bir daha görmeyelim.", false);
+            if (profile.money < 0)
+                PushMessage("Kent Bankası", $"Hesabın ekside ({UIKit.Money(profile.money)}). Telefondaki Banka uygulamasından kredi çekebilirsin.", false);
         }
 
         // ------------------------------------------------------------------ bayılma

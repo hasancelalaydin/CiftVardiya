@@ -56,6 +56,13 @@ namespace Kurye
             return false;
         }
 
+        /// <summary>Bankaya toplam borç (çekilen kredi + %20). Kredi limiti seviyeyle artar.</summary>
+        public int loanDebt;
+        public const float LoanInterest = 0.2f;
+        public int LoanLimit => Mathf.Min(3000, 500 + level * 250);
+        /// <summary>Daha çekilebilecek kredi (anapara).</summary>
+        public int LoanAvailable => Mathf.Max(0, LoanLimit - Mathf.CeilToInt(loanDebt / (1f + LoanInterest)));
+
         public int deliveriesFood, deliveriesShady, failedJobs, busts;
         public int earnedFood, earnedShady, earnedToday;
         public bool shadyUnlocked;
