@@ -67,6 +67,12 @@ namespace Kurye
             Time.timeScale = 1f;
             AudioListener.pause = false;
             Application.targetFrameRate = 144;
+            // performans ölçümü: kare sınırını kaldır (-kuryeUncapped)
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-kuryeUncapped") >= 0)
+            {
+                Application.targetFrameRate = -1;
+                QualitySettings.vSyncCount = 0;
+            }
 
             if (AutoPilot.Requested) AutoTest = true;
             var saved = AutoTest ? null : SaveSystem.Load();

@@ -305,7 +305,7 @@ namespace Kurye
         {
             Close(settings);
             settings = Overlay("Ayarlar", 0.65f);
-            var w = Dialog(settings, new Vector2(760, 560), "AYARLAR", "Ses, kamera ve görüntü", Icons.Gear(), Mats.Hex("3a4150"));
+            var w = Dialog(settings, new Vector2(760, 650), "AYARLAR", "Ses, kamera ve görüntü", Icons.Gear(), Mats.Hex("3a4150"));
             float y = -130;
             void Row(string label, string hint)
             {
@@ -337,9 +337,30 @@ namespace Kurye
                 ((RectTransform)b.transform).Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-40, y - 4), new Vector2(180, 52));
                 y -= 90;
             }
+            // grafik kalitesi: zayıf bilgisayarda kare hızını belirleyen ayar
+            Row("Grafik kalitesi", "Düşük: zayıf bilgisayar / laptop için");
+            var qButtons = new Button[3];
+            string[] qNames = { "DÜŞÜK", "ORTA", "YÜKSEK" };
+            void PaintQuality()
+            {
+                for (int i = 0; i < 3; i++)
+                    qButtons[i].GetComponent<Image>().color = (int)GameSettings.Quality == i ? UIKit.Accent : Dark;
+            }
+            for (int i = 0; i < 3; i++)
+            {
+                int q = i;
+                qButtons[i] = UIKit.Button(w, qNames[i], Dark, Color.white, () =>
+                {
+                    GameSettings.SetQuality((GameSettings.GraphicsQuality)q);
+                    PaintQuality();
+                }, 18, 10);
+                ((RectTransform)qButtons[i].transform).Place(new Vector2(1, 1), new Vector2(1, 1), new Vector2(-40 - (2 - i) * 112, y - 4), new Vector2(104, 52));
+            }
+            PaintQuality();
+            y -= 90;
             Toggle("Gölgeler", "Kapatmak performansı artırır", GameSettings.Shadows, GameSettings.SetShadows);
             Toggle("Tam ekran", "Pencere / tam ekran", GameSettings.Fullscreen, GameSettings.SetFullscreen);
-            Btn(w, "TAMAM", UIKit.Accent, () => Close(settings), new Vector2(0, -486), new Vector2(260, 56));
+            Btn(w, "TAMAM", UIKit.Accent, () => Close(settings), new Vector2(0, -576), new Vector2(260, 56));
         }
 
         // ------------------------------------------------------------------ duraklatma

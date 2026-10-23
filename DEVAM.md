@@ -12,17 +12,26 @@
    - Hub Microsoft Store sürümüyse ve editör "No valid Unity Editor license" derse: lisans dosyasını
      `%LOCALAPPDATA%\Packages\UnityTechnologies.UnityHub_*\LocalCache\Local\Unity\licenses` → `%LOCALAPPDATA%\Unity\licenses` kopyala.
 
-# Kaldığımız yer (23.10.2026) — dal: fix/remove-iap-package (GitHub'a gönderildi)
+# Kaldığımız yer (23.10.2026 gece, masaüstü) — dal: fix/remove-iap-package
+
+## Bu oturumda yapıldı (masaüstü PC, RTX 4060)
+- Laptoptaki son iki değişiklik test edildi: kask vizörü ve tepe (Yokuş: arazi farkı 0,04 m) düzgün; otomatik test 0 hata.
+- Performans (asıl sorun çizim çağrısı sayısıydı, üçgen değil):
+  - `Rendering/Palette.cs`: düz renkli (Mats.Lit) tüm geometri tek palet dokusundan renk alır; `BatchSet.Flush` bunları
+    yüzey türü başına tek mesh'te birleştirir. Kişiler 12 → 5 parça, hareketli araçlar ~7 → ~3 parça (palet).
+  - Aynı renkteki tabelalar ortak neon malzemesi (`CityGenerator.Neon`).
+  - Kişiler `Detail` katmanında (11); kalite Orta/Düşük'te uzaktan çizilmez (`camera.layerCullDistances`).
+  - Ayarlar → **Grafik kalitesi** Düşük/Orta/Yüksek (`GameSettings`), ilk açılışta ekran kartına göre otomatik
+    (tümleşik/<2.5 GB → Düşük, <6 GB → Orta). Düşük: render ölçeği 0.8, gölge yok; Orta: 2 kademe, 32 m gölge.
+  - Ölçüm (1080p, sınırsız FPS, `Tools\autotest.ps1 -Uncapped [-Quality 0|1|2]`): sürüşte batch 3155 → 1877,
+    FPS Yüksek 318 → 380, gece 318 → 383; Düşük: 458 / 463. Rapor CPU/GPU ms ve görünür yük dağılımını da yazar.
+- Oynanacak exe derlendi: `Builds\Windows\CiftVardiya.exe` (git'te yok, her bilgisayarda yeniden derlenir).
 
 ## Sıradaki adımlar
-1. Son iki değişiklik TEST EDİLMEDİ (sadece derleme kontrolü temiz): kask vizörü düz kenarlı banda çevrildi
-   (`MeshBuilder.EllipsoidBand`, `Builders.Visor`), tepe yüksekliği 6 → 9 m (`CityTerrain.peak`).
-   `Tools\autotest.ps1` çalıştır; `05b_kurye_kask_on`, `20b_surucu_kask`, `08_tepe_motor`, `09b_tepe_yokus` görüntülerine
-   ve rapordaki "Yokuş" satırına bak (arazi farkı ~0 olmalı, binaların kaidesi/yollar düzgün mü).
-2. Oynanacak exe'yi yeniden derle (`KuryeSetup.BatchBuild`); `Builds/` git'te yok, her bilgisayarda derlenir.
-3. Kare hızı: önceden ~140 FPS, şimdi durağan ~97 / sürüş ~77 / gece ~81. LODGroup belirgin fark yaratmadı; profil çıkar
-   (gölge mesafesi, ışık sayısı, kişi/araç parça sayısı).
-4. Kullanıcı isterse dalı main'e birleştir.
+1. Laptopta çek, exe'yi derle, oyna: FPS'e bak (önceden sürüş ~77). Gerekirse Ayarlar → Grafik kalitesi Orta/Düşük.
+   Laptopta ölçüm: `powershell -File Tools\autotest.ps1 -Out C:\temp\perf -Uncapped`
+2. Kalan çizim yükleri: dükkân yazıları (TextMesh, ~55 çizim), kişiler (yakın plan), oyuncu motoru (23 parça).
+3. Kullanıcı isterse dalı main'e birleştir.
 
 ## Yapılanlar (13 maddelik istek)
 - Ana menü yeniden tasarlandı (logo, kayıt kartı, simgeli butonlar, ayarlar, "Nasıl oynanır").

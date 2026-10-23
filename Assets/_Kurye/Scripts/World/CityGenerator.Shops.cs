@@ -159,9 +159,7 @@ namespace Kurye
                 ShopWindow(ctx, sf, kind, color, isRest);
 
                 // tabela (gece neon)
-                var signMat = Mats.NewEmissive(color, Color.black);
-                data.neonMats.Add(signMat);
-                data.neonColors.Add(color * (isRest ? 0.8f : 0.55f)); // beyaza yakın parlarsa beyaz yazı okunmuyordu
+                var signMat = Neon(color, color * (isRest ? 0.8f : 0.55f)); // beyaza yakın parlarsa beyaz yazı okunmuyordu
                 batch[signMat].Box(sf.m * Matrix4x4.Translate(new Vector3(0, SidewalkTop + 3.72f, -0.12f)),
                     new Vector3(sf.width * (isRest ? 0.8f : 0.6f), 0.7f, 0.14f), Vector2.one);
                 var pos = sf.m.MultiplyPoint3x4(new Vector3(0, SidewalkTop + 3.72f, -0.2f));
@@ -453,9 +451,7 @@ namespace Kurye
             b[mRoofFlat].Box(Local(lot, 0, SidewalkTop + H + 0.15f, depth / 2), new Vector3(wdt, 0.3f, depth), Vector2.one);
             b[mCeiling].Box(Local(lot, 0, SidewalkTop + H - 0.05f, depth / 2), new Vector3(wdt - 0.5f, 0.1f, depth - 0.5f), Vector2.one, default, null, true);
             Parapet(ctx, lot, wdt, depth, SidewalkTop + H + 0.3f, wallMat);
-            var signMat = Mats.NewEmissive(brand, Color.black);
-            data.neonMats.Add(signMat);
-            data.neonColors.Add(brand * 0.75f);
+            var signMat = Neon(brand, brand * 0.75f);
             b[signMat].Box(Local(lot, 0, SidewalkTop + H - 0.45f, -0.1f), new Vector3(wdt * 0.85f, 0.75f, 0.14f), Vector2.one);
             Label(root, name, lot.MultiplyPoint3x4(new Vector3(0, SidewalkTop + H - 0.45f, -0.18f)),
                 Quaternion.LookRotation(lot.MultiplyVector(Vector3.forward)), Mathf.Min(0.07f, wdt * 0.8f / Mathf.Max(6, name.Length) * 0.16f), Color.white);

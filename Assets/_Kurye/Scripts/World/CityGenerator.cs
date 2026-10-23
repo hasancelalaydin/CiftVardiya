@@ -1001,9 +1001,7 @@ namespace Kurye
                 var sp = AddDoor(ctx, lot, side, PointKind.Depot, 4.2f);
                 sp.name = $"Sanayi Depo {depotNo}";
                 data.depots.Add(sp);
-                var signM = Mats.NewEmissive(Mats.Hex("d9a32b"), Color.black);
-                data.neonMats.Add(signM);
-                data.neonColors.Add(Mats.Hex("ffb02e") * 0.6f);
+                var signM = Neon(Mats.Hex("d9a32b"), Mats.Hex("ffb02e") * 0.6f);
                 ctx.batch[signM].Box(Local(lot, 0, SidewalkTop + H - 1.2f, -0.08f), new Vector3(6f, 1.2f, 0.12f), Vector2.one);
                 Label(root, "DEPO " + depotNo, lot.MultiplyPoint3x4(new Vector3(0, SidewalkTop + H - 1.2f, -0.16f)),
                     Quaternion.LookRotation(-lot.MultiplyVector(Vector3.back)), 0.12f, Mats.Hex("2b2d31"));
@@ -1056,9 +1054,7 @@ namespace Kurye
                         var sp = AddDoor(ctx, lot, s, PointKind.Depot, 1.6f);
                         sp.name = $"Sanayi Depo {depotNo}";
                         data.depots.Add(sp);
-                        var signM = Mats.NewEmissive(Mats.Hex("d9a32b"), Color.black);
-                        data.neonMats.Add(signM);
-                        data.neonColors.Add(Mats.Hex("ffb02e") * 0.6f);
+                        var signM = Neon(Mats.Hex("d9a32b"), Mats.Hex("ffb02e") * 0.6f);
                         ctx.batch[signM].Box(Local(lot, 0, SidewalkTop + H - 1f, -0.08f), new Vector3(Mathf.Min(5f, wdt * 0.6f), 1f, 0.12f), Vector2.one);
                         Label(root, "DEPO " + depotNo, lot.MultiplyPoint3x4(new Vector3(0, SidewalkTop + H - 1f, -0.16f)),
                             Quaternion.LookRotation(-lot.MultiplyVector(Vector3.back)), 0.1f, Mats.Hex("2b2d31"));
@@ -1071,6 +1067,22 @@ namespace Kurye
         }
 
         readonly Dictionary<Color, Material> corrugatedCache = new Dictionary<Color, Material>();
+        readonly Dictionary<(Color, Color), Material> neonCache = new Dictionary<(Color, Color), Material>();
+
+        /// <summary>
+        /// Gece yanan tabela malzemesi; aynı renk/parlaklıktaki tabelalar ortak kullanır (tek mesh'te birleşirler,
+        /// çizim çağrısı azalır). Gündüz/gece döngüsü emission'ı neonMats üzerinden ayarlar.
+        /// </summary>
+        Material Neon(Color baseColor, Color glow)
+        {
+            if (neonCache.TryGetValue((baseColor, glow), out var m)) return m;
+            m = Mats.NewEmissive(baseColor, Color.black);
+            m.name = "Neon" + ColorUtility.ToHtmlStringRGB(baseColor);
+            data.neonMats.Add(m);
+            data.neonColors.Add(glow);
+            neonCache[(baseColor, glow)] = m;
+            return m;
+        }
 
         Material Corrugated(Color c)
         {

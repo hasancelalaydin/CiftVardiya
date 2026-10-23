@@ -59,7 +59,31 @@ namespace Kurye
             SetColor(m, c);
             SetSurface(m, smooth, metal);
             cache[key] = m;
+            solid[m] = (c, smooth, metal);
             return m;
+        }
+
+        // Lit() ile üretilen düz renkli malzemeler: BatchSet bunları renk paletinde tek malzemede birleştirir
+        static readonly Dictionary<Material, (Color color, float smooth, float metal)> solid =
+            new Dictionary<Material, (Color, float, float)>();
+
+        public static bool TryGetSolid(Material m, out Color color, out float smooth, out float metal)
+        {
+            if (m != null && solid.TryGetValue(m, out var s))
+            {
+                color = s.color;
+                smooth = s.smooth;
+                metal = s.metal;
+                return true;
+            }
+            color = Color.white;
+            smooth = metal = 0;
+            return false;
+        }
+
+        public static void SetMetallic(Material m, float v)
+        {
+            if (m.HasProperty(Metallic)) m.SetFloat(Metallic, v);
         }
 
         public static Material Emissive(Color c, Color emission, float intensity = 1f)

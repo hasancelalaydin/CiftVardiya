@@ -54,6 +54,8 @@ namespace Kurye
         public const int Minimap = 8;
         public const int Vehicle = 9;
         public const int Player = 10;
+        /// <summary>Kişiler: grafik kalitesine göre uzaktan çizilmez.</summary>
+        public const int Detail = 11;
 
         /// <summary>Görüş hattı kontrolünde sadece binalar/duvarlar engel olsun.</summary>
         public static int SightBlockers => 1 << Default;

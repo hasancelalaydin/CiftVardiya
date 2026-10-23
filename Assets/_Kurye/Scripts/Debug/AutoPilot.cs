@@ -120,6 +120,7 @@ namespace Kurye
         IEnumerator Run()
         {
             Log($"Başladı. Çözünürlük {Screen.width}x{Screen.height}, saat {DayNightCycle.Clock(gm.profile.hour)}");
+            Log($"Ekran kartı: {SystemInfo.graphicsDeviceName} ({SystemInfo.graphicsMemorySize} MB), otomatik kalite {GameSettings.DetectQuality()}, kullanılan {GameSettings.Quality}");
             var city = gm.city;
             var g = city.roads;
             Log($"Şehir: {city.restaurants.Count} restoran, {city.customerDoors.Count} kapı, {city.depots.Count} depo, {city.dropSpots.Count} teslim noktası, {city.lampHeads.Count} lamba");
@@ -567,14 +568,90 @@ namespace Kurye
             int frames = 0;
             float t0 = Time.realtimeSinceStartup;
             float worst = 0;
+            double cpuSum = 0, gpuSum = 0;
+            int timed = 0;
+            var timings = new FrameTiming[1];
+            var batches = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Batches Count");
+            var setPass = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "SetPass Calls Count");
+            var tris = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Triangles Count");
+            var shadowCasters = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Shadow Casters Count");
             while (Time.realtimeSinceStartup - t0 < 2.5f)
             {
                 worst = Mathf.Max(worst, Time.unscaledDeltaTime);
                 frames++;
+                FrameTimingManager.CaptureFrameTimings();
+                if (FrameTimingManager.GetLatestTimings(1, timings) > 0 && timings[0].cpuMainThreadFrameTime > 0)
+                {
+                    cpuSum += timings[0].cpuMainThreadFrameTime;
+                    gpuSum += timings[0].gpuFrameTime;
+                    timed++;
+                }
                 yield return null;
             }
             float avg = frames / (Time.realtimeSinceStartup - t0);
-            Log($"FPS ({label}): ortalama {avg:0}, en kötü kare {worst * 1000f:0} ms");
+            string timing = timed > 0 ? $", CPU {cpuSum / timed:0.0} ms, GPU {gpuSum / timed:0.0} ms" : "";
+            string render = batches.Valid && batches.LastValue > 0
+                ? $", batch {batches.LastValue}, setpass {setPass.LastValue}, üçgen {tris.LastValue / 1000}k, gölge düşüren {shadowCasters.LastValue}" : "";
+            batches.Dispose(); setPass.Dispose(); tris.Dispose(); shadowCasters.Dispose();
+            Log($"FPS ({label}): ortalama {avg:0}, en kötü kare {worst * 1000f:0} ms{timing}{render}");
+            LogSceneStats(label);
+        }
+
+        /// <summary>Renderer'ın kategorisi: kişi / araç / ağaç gibi bilinen bileşenler, yoksa üst nesne yolu (rakamlar #).</summary>
+        static string GroupKey(Transform t)
+        {
+            if (t.GetComponentInParent<PersonRig>() != null) return "Kişiler";
+            if (t.GetComponentInParent<RoadVehicle>() != null) return "Araçlar";
+            if (t.GetComponentInParent<ScooterController>() != null) return "Oyuncu motoru";
+            var parts = new List<string>();
+            for (var p = t.parent; p != null; p = p.parent) parts.Insert(0, p.name);
+            string path = string.Join("/", parts.GetRange(0, Mathf.Min(3, parts.Count)));
+            string name = t.name;
+            int us = name.LastIndexOf('_');
+            if (us > 0) name = name.Substring(us + 1);
+            return System.Text.RegularExpressions.Regex.Replace(path, "[0-9]+", "#") + " > " + System.Text.RegularExpressions.Regex.Replace(name, "[0-9A-F]{6,}", "");
+        }
+
+        /// <summary>Sahnede ne kadar çizim yükü var: görünür renderer, gölge düşüren, ışık, kişi ve araç sayısı.</summary>
+        void LogSceneStats(string label)
+        {
+            int renderers = 0, visible = 0, visibleShadow = 0;
+            foreach (var r in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+            {
+                if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
+                renderers++;
+                if (!r.isVisible) continue;
+                visible++;
+                if (r.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off) visibleShadow++;
+            }
+            int lights = 0, shadowLights = 0;
+            foreach (var l in FindObjectsByType<Light>(FindObjectsSortMode.None))
+            {
+                if (!l.enabled || !l.gameObject.activeInHierarchy || l.intensity <= 0) continue;
+                lights++;
+                if (l.shadows != LightShadows.None) shadowLights++;
+            }
+            // görünür renderer'ları üst nesneye göre grupla: hangi kategori kaç çizim ve üçgen getiriyor
+            var groups = new Dictionary<string, (int count, long tris, int shadow)>();
+            foreach (var r in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+            {
+                if (!r.enabled || !r.isVisible) continue;
+                var mf = r.GetComponent<MeshFilter>();
+                long t = mf != null && mf.sharedMesh != null ? mf.sharedMesh.triangles.LongLength / 3 : 0;
+                string key = GroupKey(r.transform);
+                groups.TryGetValue(key, out var g);
+                groups[key] = (g.count + 1, g.tris + t, g.shadow + (r.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off ? 1 : 0));
+            }
+            var sorted = new List<KeyValuePair<string, (int count, long tris, int shadow)>>(groups);
+            sorted.Sort((a, b) => b.Value.count.CompareTo(a.Value.count));
+            var sb = new StringBuilder();
+            for (int i = 0; i < sorted.Count && i < 14; i++)
+                sb.Append($"\n      {sorted[i].Key,-34} çizim {sorted[i].Value.count,5}  üçgen {sorted[i].Value.tris / 1000,5}k  gölge {sorted[i].Value.shadow,5}");
+            Log($"Görünür yük dağılımı ({label}):{sb}");
+            int people = FindObjectsByType<PersonRig>(FindObjectsSortMode.None).Length;
+            int cars = FindObjectsByType<RoadVehicle>(FindObjectsSortMode.None).Length;
+            int behaviours = FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None).Length;
+            Log($"Sahne ({label}): renderer {renderers} (görünür {visible}, görünür gölge düşüren {visibleShadow}), ışık {lights} (gölgeli {shadowLights}), kişi {people}, araç {cars}, script {behaviours}");
         }
     }
 }

@@ -490,28 +490,54 @@ namespace Kurye
         /// <summary>Bundan sonra eklenenler zemin: tepe bölgesinde araziye uyar.</summary>
         public void SetGround() => SetRigid(float.NaN);
 
+        /// <summary>
+        /// Malzeme başına bir GameObject oluşturur. Düz renkli (Mats.Lit) malzemeler renk paletinde birleştirilir:
+        /// bir bloktaki tüm renkli parçalar yüzey türü başına tek mesh olur (çizim çağrısı azalır).
+        /// </summary>
         public List<MeshRenderer> Flush(Transform parent, string name, bool castShadows = true, int layer = 0, bool terrain = true)
         {
             var result = new List<MeshRenderer>();
+            var merged = new Dictionary<Material, MeshBuilder>();
+            var mergedOrder = new List<Material>();
             foreach (var mat in order)
             {
                 var b = builders[mat];
                 if (b.VertexCount == 0) continue;
                 if (terrain) b.ApplyTerrain();
-                var go = new GameObject(name + "_" + mat.name);
-                go.layer = layer;
-                go.transform.SetParent(parent, false);
-                go.isStatic = true;
-                go.AddComponent<MeshFilter>().sharedMesh = b.ToMesh(go.name);
-                var r = go.AddComponent<MeshRenderer>();
-                r.sharedMaterial = mat;
-                r.shadowCastingMode = castShadows ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
-                result.Add(r);
+                if (Mats.TryGetSolid(mat, out var color, out float smooth, out float metal) && Palette.TryUV(color, out var uv))
+                {
+                    for (int i = 0; i < b.uvs.Count; i++) b.uvs[i] = uv;
+                    var pm = Palette.For(smooth, metal);
+                    if (!merged.TryGetValue(pm, out var mb))
+                    {
+                        mb = new MeshBuilder();
+                        merged[pm] = mb;
+                        mergedOrder.Add(pm);
+                    }
+                    mb.Append(b, Matrix4x4.identity);
+                    continue;
+                }
+                result.Add(Emit(parent, name + "_" + mat.name, b, mat, castShadows, layer));
             }
+            foreach (var pm in mergedOrder) result.Add(Emit(parent, name + "_" + pm.name, merged[pm], pm, castShadows, layer));
+            Palette.Upload();
             builders.Clear();
             order.Clear();
             tag = float.NaN;
             return result;
+        }
+
+        static MeshRenderer Emit(Transform parent, string goName, MeshBuilder b, Material mat, bool castShadows, int layer)
+        {
+            var go = new GameObject(goName);
+            go.layer = layer;
+            go.transform.SetParent(parent, false);
+            go.isStatic = true;
+            go.AddComponent<MeshFilter>().sharedMesh = b.ToMesh(go.name);
+            var r = go.AddComponent<MeshRenderer>();
+            r.sharedMaterial = mat;
+            r.shadowCastingMode = castShadows ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
+            return r;
         }
     }
 }

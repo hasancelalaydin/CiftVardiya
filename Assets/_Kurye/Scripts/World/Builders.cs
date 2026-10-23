@@ -188,7 +188,7 @@ namespace Kurye
         }
 
         /// <summary>Saç stilleri: 0 kısa, 1 uzun (enseye iner), 2 topuz, 3 kel.</summary>
-        static Mesh HairMesh(int style) => M("p_hair3_" + style, b =>
+        static void HairShape(MeshBuilder b, int style)
         {
             var r = new Vector3(HeadR.x * 1.12f, HeadR.y * 1.1f, HeadR.z * 1.12f);
             var m = T(0, HeadY + 0.012f, -0.006f);
@@ -205,10 +205,13 @@ namespace Kurye
                     b.PartialBlob(m, r, v => v.y > 0.25f || (v.z < -0.35f && v.y > -0.45f) || (Mathf.Abs(v.x) > 0.8f && v.y > 0f && v.z < 0f));
                     break;
             }
-        });
+        }
 
+        static string CK(Color c) => ColorUtility.ToHtmlStringRGB(c);
+
+        /// <param name="noHair">Saç çizilmez (kask takan kurye).</param>
         public static PersonRig Person(Transform parent, Vector3 pos, float yaw, System.Random rnd, Color? shirtOverride = null,
-            bool hat = false, Color? hatColor = null, float scale = 1f, bool cull = true)
+            bool hat = false, Color? hatColor = null, float scale = 1f, bool cull = true, bool noHair = false)
         {
             Color shirt = shirtOverride ?? ClothColors[rnd.Next(ClothColors.Length)];
             Color pants = ClothColors[rnd.Next(ClothColors.Length)] * 0.7f;
@@ -228,59 +231,67 @@ namespace Kurye
             upper.SetParent(root, false);
             rig.upper = upper;
 
-            var legMesh = M("p_leg", b => b.Box(T(0, -0.42f, 0), new Vector3(0.17f, 0.84f, 0.19f), Vector2.one));
-            var shoeMesh = M("p_shoe", b => b.Box(T(0, -0.85f, 0.05f), new Vector3(0.18f, 0.1f, 0.28f), Vector2.one));
-            var torsoMesh = M("p_torso", b =>
+            // Kişi 5 parça: üst gövde (gövde+kafa+yüz+saç/şapka), iki bacak (+ayakkabı), iki kol (+el).
+            // Renkler palet dokusundan gelir: hepsi tek malzeme. Eskiden 12 ayrı parça/malzemeydi; kalabalık
+            // akşamlarda yüzlerce çizim çağrısı yapıyordu (zayıf ekran kartlarında kare hızını en çok düşüren şey).
+            Color shoe = Mats.Hex("2a2522"), eye = Mats.Hex("1b1410");
+            Color hatC = hatColor ?? shirt;
+            bool drawHair = !hat && !noHair && hairStyle != 3;
+            string upperKey = $"pu_{CK(shirt)}_{CK(skin)}_{(hat ? "h" + CK(hatC) : drawHair ? "s" + hairStyle + CK(hair) : "-")}";
+            var upperMesh = M(upperKey, b =>
             {
-                b.Box(T(0, 1.18f, 0), new Vector3(0.44f, 0.62f, 0.25f), Vector2.one);
-                b.Box(T(0, 0.9f, 0), new Vector3(0.4f, 0.12f, 0.23f), Vector2.one);
+                Palette.AddColored(b, shirt, s =>
+                {
+                    s.Box(T(0, 1.18f, 0), new Vector3(0.44f, 0.62f, 0.25f), Vector2.one);
+                    s.Box(T(0, 0.9f, 0), new Vector3(0.4f, 0.12f, 0.23f), Vector2.one);
+                });
+                Palette.AddColored(b, skin, s =>
+                {
+                    s.Blob(T(0, HeadY, 0), HeadR, 3, 0f, 2);
+                    s.Cylinder(T(0, 1.5f, -0.01f), 0.055f, 0.14f, 8);                                    // boyun
+                    s.Box(T(0, HeadY - 0.02f, FaceZ(0, -0.02f) + 0.01f), new Vector3(0.03f, 0.045f, 0.035f), Vector2.one); // burun
+                    s.Box(T(-HeadR.x, HeadY, 0), new Vector3(0.03f, 0.05f, 0.04f), Vector2.one);              // kulaklar
+                    s.Box(T(HeadR.x, HeadY, 0), new Vector3(0.03f, 0.05f, 0.04f), Vector2.one);
+                });
+                // gözler, kaşlar ve ağız yüz yüzeyine yarı gömülü: her biri kendi noktasındaki yüz derinliğine oturur
+                Palette.AddColored(b, eye, s =>
+                {
+                    FaceBox(s, -0.048f, 0.025f, new Vector3(0.028f, 0.032f, 0.012f));
+                    FaceBox(s, 0.048f, 0.025f, new Vector3(0.028f, 0.032f, 0.012f));
+                    FaceBox(s, -0.048f, 0.064f, new Vector3(0.042f, 0.01f, 0.012f));
+                    FaceBox(s, 0.048f, 0.064f, new Vector3(0.042f, 0.01f, 0.012f));
+                    FaceBox(s, 0f, -0.075f, new Vector3(0.05f, 0.01f, 0.012f)); // ağız
+                });
+                if (hat)
+                    Palette.AddColored(b, hatC, s =>
+                    {
+                        s.Cylinder(T(0, HeadY + 0.125f, -0.005f), HeadR.x * 1.18f, 0.11f, 12, true, HeadR.x * 1.08f);
+                        s.Cylinder(T(0, HeadY + 0.07f, -0.005f), HeadR.z * 1.12f, 0.02f, 12);
+                        s.Box(T(0, HeadY + 0.08f, HeadR.z + 0.06f), new Vector3(0.24f, 0.022f, 0.14f), Vector2.one);
+                    });
+                else if (drawHair) Palette.AddColored(b, hair, s => HairShape(s, hairStyle));
             });
-            var armMesh = M("p_arm", b => b.Box(T(0, -0.27f, 0), new Vector3(0.12f, 0.56f, 0.13f), Vector2.one));
-            var handMesh = M("p_hand", b => b.Box(T(0, -0.6f, 0), new Vector3(0.1f, 0.12f, 0.11f), Vector2.one));
-            var headMesh = M("p_head3", b =>
+            var legMesh = M($"pl_{CK(pants)}", b =>
             {
-                b.Blob(T(0, HeadY, 0), HeadR, 3, 0f, 2);
-                b.Cylinder(T(0, 1.5f, -0.01f), 0.055f, 0.14f, 8);                                   // boyun
-                b.Box(T(0, HeadY - 0.02f, FaceZ(0, -0.02f) + 0.01f), new Vector3(0.03f, 0.045f, 0.035f), Vector2.one); // burun
-                b.Box(T(-HeadR.x, HeadY, 0), new Vector3(0.03f, 0.05f, 0.04f), Vector2.one);              // kulaklar
-                b.Box(T(HeadR.x, HeadY, 0), new Vector3(0.03f, 0.05f, 0.04f), Vector2.one);
+                Palette.AddColored(b, pants, s => s.Box(T(0, -0.42f, 0), new Vector3(0.17f, 0.84f, 0.19f), Vector2.one));
+                Palette.AddColored(b, shoe, s => s.Box(T(0, -0.85f, 0.05f), new Vector3(0.18f, 0.1f, 0.28f), Vector2.one));
             });
-            // gözler, kaşlar ve ağız yüz yüzeyine yarı gömülü: her biri kendi noktasındaki yüz derinliğine oturur
-            // (eskiden hepsi tek bir z'deydi; yanlardaki gözler yüzden taşıyordu)
-            var eyeMesh = M("p_eyes3", b =>
+            var armMesh = M($"pa_{CK(shirt)}_{CK(skin)}", b =>
             {
-                FaceBox(b, -0.048f, 0.025f, new Vector3(0.028f, 0.032f, 0.012f));
-                FaceBox(b, 0.048f, 0.025f, new Vector3(0.028f, 0.032f, 0.012f));
-                FaceBox(b, -0.048f, 0.064f, new Vector3(0.042f, 0.01f, 0.012f));
-                FaceBox(b, 0.048f, 0.064f, new Vector3(0.042f, 0.01f, 0.012f));
-                FaceBox(b, 0f, -0.075f, new Vector3(0.05f, 0.01f, 0.012f)); // ağız
+                Palette.AddColored(b, shirt, s => s.Box(T(0, -0.27f, 0), new Vector3(0.12f, 0.56f, 0.13f), Vector2.one));
+                Palette.AddColored(b, skin, s => s.Box(T(0, -0.6f, 0), new Vector3(0.1f, 0.12f, 0.11f), Vector2.one));
             });
-            var hatMesh = M("p_hat2", b =>
-            {
-                b.Cylinder(T(0, HeadY + 0.125f, -0.005f), HeadR.x * 1.18f, 0.11f, 12, true, HeadR.x * 1.08f);
-                b.Cylinder(T(0, HeadY + 0.07f, -0.005f), HeadR.z * 1.12f, 0.02f, 12);
-                b.Box(T(0, HeadY + 0.08f, HeadR.z + 0.06f), new Vector3(0.24f, 0.022f, 0.14f), Vector2.one);
-            });
+            Palette.Upload();
 
-            Material shirtM = Mats.Lit(shirt), pantsM = Mats.Lit(pants), skinM = Mats.Lit(skin, 0.25f);
-            Material shoeM = Mats.Lit(Mats.Hex("2a2522")), hairM = Mats.Lit(hair), eyeM = Mats.Lit(Mats.Hex("1b1410"));
-            int layer = Layers.Default;
-
-            // küçük parçalar (göz, saç/şapka, ayakkabı, el) gölge düşürmez: yüzlerce kişide gölge geçişi ciddi yük
-            Part("Govde", upper, torsoMesh, shirtM, Vector3.zero, Quaternion.identity, layer);
-            Part("Kafa", upper, headMesh, skinM, Vector3.zero, Quaternion.identity, layer);
-            Part("Goz", upper, eyeMesh, eyeM, Vector3.zero, Quaternion.identity, layer, false);
-            if (hat) Part("Sapka", upper, hatMesh, Mats.Lit(hatColor ?? shirt), Vector3.zero, Quaternion.identity, layer, false);
-            else if (hairStyle != 3) Part("Sac", upper, HairMesh(hairStyle), hairM, Vector3.zero, Quaternion.identity, layer, false);
-
-            rig.legL = Part("BacakL", root, legMesh, pantsM, new Vector3(-0.1f, 0.88f, 0), Quaternion.identity, layer).transform;
-            rig.legR = Part("BacakR", root, legMesh, pantsM, new Vector3(0.1f, 0.88f, 0), Quaternion.identity, layer).transform;
-            Part("Ayakkabi", rig.legL, shoeMesh, shoeM, Vector3.zero, Quaternion.identity, layer, false);
-            Part("Ayakkabi", rig.legR, shoeMesh, shoeM, Vector3.zero, Quaternion.identity, layer, false);
-            rig.armL = Part("KolL", upper, armMesh, shirtM, new Vector3(-0.29f, 1.45f, 0), Quaternion.identity, layer).transform;
-            rig.armR = Part("KolR", upper, armMesh, shirtM, new Vector3(0.29f, 1.45f, 0), Quaternion.identity, layer).transform;
-            Part("El", rig.armL, handMesh, skinM, Vector3.zero, Quaternion.identity, layer, false);
-            Part("El", rig.armR, handMesh, skinM, Vector3.zero, Quaternion.identity, layer, false);
+            var mat = Palette.For(0.15f, 0f);
+            // Detail katmanı: grafik kalitesine göre uzaktan çizilmez (kamera katman mesafesi)
+            int layer = Layers.Detail;
+            // kollar gölge düşürmez (gövdenin gölgesi yeterli; yüzlerce kişide gölge geçişi ciddi yük)
+            Part("Ust", upper, upperMesh, mat, Vector3.zero, Quaternion.identity, layer);
+            rig.legL = Part("BacakL", root, legMesh, mat, new Vector3(-0.1f, 0.88f, 0), Quaternion.identity, layer).transform;
+            rig.legR = Part("BacakR", root, legMesh, mat, new Vector3(0.1f, 0.88f, 0), Quaternion.identity, layer).transform;
+            rig.armL = Part("KolL", upper, armMesh, mat, new Vector3(-0.29f, 1.45f, 0), Quaternion.identity, layer, false).transform;
+            rig.armR = Part("KolR", upper, armMesh, mat, new Vector3(0.29f, 1.45f, 0), Quaternion.identity, layer, false).transform;
 
             // uzaktaki kişileri çizme (~110 m): kalabalık akşamlarda yüzlerce parça kare hızını düşürüyordu
             if (cull)
@@ -434,9 +445,43 @@ namespace Kurye
             root.SetParent(parent, false);
             parts.root = root;
 
+            // düz renkli parçalar (kasa, cam, lastik, plaka) palet malzemesinde birleşir: araç başına ~3 çizim
+            // (eskiden ~7); ışıklar ve tabela emission'lı olduğu için ayrı kalır
             var rs = new List<Renderer>();
+            var groups = new Dictionary<Material, List<(Piece piece, Color color)>>();
+            var groupOrder = new List<Material>();
             foreach (var p in CarPieces(bodyColor, style))
+            {
+                if (Mats.TryGetSolid(p.mat, out var col, out float sm, out float me) && sources.ContainsKey(p.key))
+                {
+                    var pm = Palette.For(sm, me);
+                    if (!groups.TryGetValue(pm, out var list))
+                    {
+                        groups[pm] = list = new List<(Piece, Color)>();
+                        groupOrder.Add(pm);
+                    }
+                    list.Add((p, col));
+                    continue;
+                }
                 rs.Add(Part(p.name, root, p.mesh, p.mat, Vector3.zero, Quaternion.identity, layer, p.shadow).GetComponent<Renderer>());
+            }
+            foreach (var pm in groupOrder)
+            {
+                var list = groups[pm];
+                var key = "cm_" + pm.name;
+                bool shadow = false;
+                foreach (var (piece, color) in list)
+                {
+                    key += "_" + piece.key + CK(color);
+                    shadow |= piece.shadow;
+                }
+                var mesh = M(key, b =>
+                {
+                    foreach (var (piece, color) in list) Palette.AddColored(b, color, s => s.Append(sources[piece.key], Matrix4x4.identity));
+                });
+                rs.Add(Part("Govde_" + pm.name, root, mesh, pm, Vector3.zero, Quaternion.identity, layer, shadow).GetComponent<Renderer>());
+            }
+            Palette.Upload();
 
             if (style == CarStyle.Police)
             {
@@ -635,15 +680,12 @@ namespace Kurye
         /// <summary>Motordaki sürücüyle aynı kıyafette yürüyen kurye (kask, yeşil mont, eldiven) ve elindeki paket.</summary>
         public static PersonRig Courier(Transform parent, int layer, out Transform package)
         {
-            var rig = Person(parent, Vector3.zero, 0, new System.Random(42), Mats.Hex("4e5b3a"), cull: false);
+            var rig = Person(parent, Vector3.zero, 0, new System.Random(42), Mats.Hex("4e5b3a"), cull: false, noHair: true);
             // kask yüzü tamamen örter (burun ve çene kabuktan taşmasın diye merkezi biraz önde ve aşağıda)
             var helmet = M("c_helmet2", b => b.Blob(T(0, 1.69f, 0.01f), HelmetR, 5, 0f, 2));
             var visor = M("c_visor3", b => Visor(b, T(0, 1.69f, 0.01f)));
             Part("Kask", rig.upper, helmet, Mats.Lit(Mats.Hex("2f6fd6"), 0.7f, 0.1f), Vector3.zero, Quaternion.identity, layer);
             Part("Vizor", rig.upper, visor, Mats.Lit(Mats.Hex("15181c"), 0.9f), Vector3.zero, Quaternion.identity, layer);
-            // saç kaskın içinde kalsın
-            var hair = rig.upper.Find("Sac");
-            if (hair != null) hair.gameObject.SetActive(false);
             var pkgMesh = M("c_pkg", b => b.Box(T(0, 0, 0), new Vector3(0.38f, 0.24f, 0.38f), Vector2.one));
             package = Part("ElPaketi", rig.upper, pkgMesh, Mats.Lit(Mats.Hex("c89b5a")), new Vector3(0, 1.1f, 0.42f), Quaternion.identity, layer).transform;
             package.gameObject.SetActive(false);

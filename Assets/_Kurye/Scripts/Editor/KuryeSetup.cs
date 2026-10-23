@@ -124,6 +124,8 @@ namespace Kurye.EditorTools
             PlayerSettings.defaultScreenHeight = 900;
             PlayerSettings.resizableWindow = true;
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
+            // otomatik testte CPU/GPU kare sürelerini ölçebilmek için
+            PlayerSettings.enableFrameTimingStats = true;
         }
 
         static void CreateScene(bool open)
