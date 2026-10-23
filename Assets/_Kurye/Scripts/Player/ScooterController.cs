@@ -22,6 +22,8 @@ namespace Kurye
         [Header("Boost / Yakıt")]
         public float boost = 100f;
         public float fuelPerKm = 0.25f;
+        /// <summary>Nitro bitince azami hızın üstündeki fazlanın erime hızı (m/s²): 80→58 km/h ~5.5 sn.</summary>
+        const float OverspeedDecel = 1.1f;
 
         public ScooterParts parts;
         public bool inputEnabled = true;
@@ -37,10 +39,16 @@ namespace Kurye
         public bool EngineOn { get; private set; }
         public bool Cranking { get; private set; }
         public bool Parked { get; private set; }
+        /// <summary>Motor sağlamlığı (0-100).</summary>
+        public float Health => Profile != null ? Profile.scooterHealth : 100f;
+        public bool Broken => Health <= 0f;
+        /// <summary>Motor çalışmıyor ve yakıt yok ya da arızalı: yavaşça itilir.</summary>
+        public bool Pushing { get; private set; }
 
         Rigidbody rb;
         float speed;
-        float lean;
+        float lean, pitch;
+        float stallTimer = 25f;
         float wheelAngle;
         float resetCooldown;
         float lastCrashSound = -10f, lastHorn = -10f;
@@ -111,12 +119,18 @@ namespace Kurye
             resetCooldown -= Time.deltaTime;
             if (inputEnabled && GameInput.ResetPressed && resetCooldown <= 0) ResetToRoad();
 
-            // görseller (park halinde yan sehpaya yaslanır)
+            // görseller (park halinde yan sehpaya yaslanır; yokuşta burun eğime uyar)
             float k = Mathf.Clamp01(SpeedKmh / 50f);
             lean = Mathf.Lerp(lean, Parked ? 7f : -SteerInput * 16f * k, Time.deltaTime * 6f);
+            var flat = transform.forward;
+            flat.y = 0;
+            flat.Normalize();
+            var pos = transform.position;
+            float slope = CityTerrain.Height(pos + flat * 0.6f) - CityTerrain.Height(pos - flat * 0.6f);
+            pitch = Mathf.Lerp(pitch, -Mathf.Atan2(slope, 1.2f) * Mathf.Rad2Deg, Time.deltaTime * 8f);
             if (parts != null)
             {
-                parts.model.localRotation = Quaternion.Euler(0, 0, lean);
+                parts.model.localRotation = Quaternion.Euler(pitch, 0, lean);
                 wheelAngle += speed / 0.27f * Mathf.Rad2Deg * Time.deltaTime;
                 parts.wheelRear.localRotation = Quaternion.Euler(wheelAngle, 0, 0);
                 parts.wheelFront.localRotation = Quaternion.Euler(0, SteerInput * 18f * (1 - k * 0.6f), 0) * Quaternion.Euler(wheelAngle, 0, 0);
@@ -140,7 +154,9 @@ namespace Kurye
         System.Collections.IEnumerator StarterRoutine()
         {
             Cranking = true;
-            yield return new WaitForSeconds(0.8f);
+            float h = Health;
+            // hasarlı motorda marş uzun sürer
+            yield return new WaitForSeconds(h < 10f ? 2.6f : h < 30f ? 1.3f : 0.8f);
             Cranking = false;
             var p = Profile;
             if (p != null && p.fuel <= 0f)
@@ -148,7 +164,18 @@ namespace Kurye
                 GameEvents.RaiseNotice("Motor çalışmıyor: yakıt yok! Motoru benzinliğe it.", NoticeType.Bad);
                 yield break;
             }
+            if (h <= 0f)
+            {
+                GameEvents.RaiseNotice("Motor arızalı, çalışmıyor! Motoru tamirciye it (haritada sarı anahtar simgesi).", NoticeType.Bad);
+                yield break;
+            }
+            if (h < 10f && UnityEngine.Random.value < 0.35f)
+            {
+                GameEvents.RaiseNotice("Marş tutmadı... Motor çok hasarlı. Tekrar dene (Q).", NoticeType.Bad);
+                yield break;
+            }
             EngineOn = true;
+            stallTimer = UnityEngine.Random.Range(15f, 35f);
             engine.Blip();
         }
 
@@ -195,8 +222,25 @@ namespace Kurye
                 StopEngine();
                 GameEvents.RaiseNotice("Yakıt bitti, motor stop etti! Motoru benzinliğe it.", NoticeType.Bad);
             }
-            // motor kapalıyken gaz yok; yakıt bittiyse yavaşça itebilirsin
-            bool pushing = !EngineOn && !hasFuel;
+            if (EngineOn && Broken)
+            {
+                StopEngine();
+                GameEvents.RaiseNotice("Motor arızalandı ve durdu! Tamirciye itmen gerek.", NoticeType.Bad);
+            }
+            // çok hasarlı motor ara sıra stop eder
+            if (EngineOn && Health < 10f)
+            {
+                stallTimer -= dt;
+                if (stallTimer <= 0f)
+                {
+                    stallTimer = UnityEngine.Random.Range(18f, 40f);
+                    StopEngine();
+                    GameEvents.RaiseNotice("Motor stop etti! (Q) ile tekrar marşa bas.", NoticeType.Bad);
+                }
+            }
+            // motor kapalıyken gaz yok; yakıt bittiyse veya motor arızalıysa yavaşça itebilirsin
+            bool pushing = !EngineOn && (!hasFuel || Broken);
+            Pushing = pushing;
             if (!EngineOn && !pushing) throttle = Mathf.Min(0f, throttle);
 
             // boost
@@ -204,8 +248,9 @@ namespace Kurye
             if (Boosting) boost = Mathf.Max(0, boost - 28f * dt);
             else boost = Mathf.Min(BoostCapacity, boost + 7f * dt);
 
-            float max = MaxSpeedKmh / 3.6f * (Boosting ? 1.35f : 1f);
-            if (pushing) max = 1.8f;
+            float needs = GameManager.I != null && GameManager.I.needs != null ? GameManager.I.needs.SpeedFactor : 1f;
+            float max = MaxSpeedKmh / 3.6f * (Boosting ? 1.35f : 1f) * needs;
+            if (pushing) max = 2.0f * needs;
             float accel = baseAccel * mods.accelMul * (Boosting ? 1.6f : 1f);
 
             if (brake)
@@ -216,7 +261,8 @@ namespace Kurye
                 else
                 {
                     float headroom = Mathf.Clamp01(1f - speed / Mathf.Max(0.1f, max));
-                    speed = speed > max ? Mathf.MoveTowards(speed, max, coastDecel * 2f * dt)
+                    // nitro bitince hız azami hıza yavaş yavaş iner (~4 km/h her saniye), birden düşmez
+                    speed = speed > max ? Mathf.MoveTowards(speed, max, OverspeedDecel * dt)
                                         : speed + accel * throttle * (0.35f + 0.65f * headroom) * dt;
                 }
             }
@@ -233,7 +279,11 @@ namespace Kurye
             float low = Mathf.Clamp01(v / 3f);
             float high = Mathf.Lerp(1f, 0.5f, Mathf.Clamp01(v / 20f));
             float yawRate = SteerInput * baseTurnRate * mods.handlingMul * low * high * Mathf.Sign(speed == 0 ? 1 : speed);
-            rb.MoveRotation(rb.rotation * Quaternion.Euler(0, yawRate * dt, 0));
+            // sert çarpma X/Z kilidini aşıp motoru yatırabiliyor; her adımda sadece yön açısını koruyup dik tut
+            var flatFwd = rb.rotation * Vector3.forward;
+            flatFwd.y = 0;
+            float yaw = flatFwd.sqrMagnitude > 1e-4f ? Mathf.Atan2(flatFwd.x, flatFwd.z) * Mathf.Rad2Deg : rb.rotation.eulerAngles.y;
+            rb.MoveRotation(Quaternion.Euler(0, yaw + yawRate * dt, 0));
 
             var vel = transform.forward * speed;
             vel.y = rb.linearVelocity.y;
@@ -247,8 +297,9 @@ namespace Kurye
                 profile.fuel = Mathf.Max(0, profile.fuel - km * fuelPerKm * mods.fuelUseMul * (Boosting ? 1.7f : 1f));
             }
 
-            // haritadan düşerse geri al
-            if (transform.position.y < -5f) ResetToRoad();
+            // haritadan düşerse veya tepede zeminin altına kaçarsa geri al
+            var tp = transform.position;
+            if (tp.y < -5f || tp.y < CityTerrain.Height(tp) - 1.2f) ResetToRoad();
         }
 
         void OnCollisionEnter(Collision c)
@@ -263,6 +314,19 @@ namespace Kurye
             {
                 speed *= 0.3f;
                 Crashed?.Invoke(impact);
+                // motor hasarı: hızlı çarpma daha çok yıpratır (36 km/h ~ %16)
+                var p = Profile;
+                if (p != null)
+                {
+                    float before = p.scooterHealth;
+                    p.scooterHealth = Mathf.Max(0f, p.scooterHealth - (impact - 2.5f) * 2.2f);
+                    if ((before > 30f && p.scooterHealth <= 30f) || (before > 10f && p.scooterHealth <= 10f) || (before > 0f && p.scooterHealth <= 0f)
+                        || impact > 9f)
+                        GameEvents.RaiseNotice(p.scooterHealth <= 0f ? "Motor kullanılamaz hale geldi! Tamirciye itmen gerek."
+                            : p.scooterHealth <= 10f ? $"Motor ağır hasarlı: %{Mathf.CeilToInt(p.scooterHealth)}. Stop edebilir, tamirciye git!"
+                            : $"Motor hasar aldı: %{Mathf.CeilToInt(p.scooterHealth)}", NoticeType.Bad);
+                    GameEvents.RaiseStatsChanged();
+                }
                 // duvara sürtünürken art arda çarpma sesi çalmasın
                 if (Time.time - lastCrashSound > 0.45f)
                 {
@@ -287,6 +351,7 @@ namespace Kurye
 
         public void Teleport(Vector3 pos, float yaw)
         {
+            pos.y = Mathf.Max(pos.y, CityTerrain.Height(pos) + 0.2f);
             rb.position = pos;
             rb.rotation = Quaternion.Euler(0, yaw, 0);
             transform.SetPositionAndRotation(pos, Quaternion.Euler(0, yaw, 0));
@@ -302,11 +367,15 @@ namespace Kurye
             resetCooldown = 2f;
             var gm = GameManager.I;
             if (gm == null || gm.city == null) return;
-            var p = gm.city.roads.NearestRoadPoint(transform.position);
-            var fwd = transform.forward;
-            float yaw = Mathf.Abs(fwd.x) > Mathf.Abs(fwd.z) ? (fwd.x > 0 ? 90 : -90) : (fwd.z > 0 ? 0 : 180);
+            var router = gm.city.roads.Router;
+            var ep = router.Locate(transform.position, transform.forward);
+            var p = router.PointOf(ep);
+            var d = router.DirOf(ep);
+            if (Vector3.Dot(d, transform.forward) < 0) d = -d;
+            float yaw = Mathf.Atan2(d.x, d.z) * Mathf.Rad2Deg;
             var right = Quaternion.Euler(0, yaw, 0) * Vector3.right;
-            Teleport(p + right * RoadGraph.LaneOffset + Vector3.up * 0.2f, yaw);
+            float lane = Mathf.Min(RoadGraph.LaneOffset, gm.city.roads.Edge(ep.edge).width / 2 - 1f);
+            Teleport(p + right * lane + Vector3.up * 0.2f, yaw);
             GameEvents.RaiseNotice("Motor yola alındı.");
         }
 

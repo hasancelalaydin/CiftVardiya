@@ -33,6 +33,10 @@ namespace Kurye
         public TrafficManager traffic;
         public PedestrianManager pedestrians;
         public CourierController courier;
+        public TrafficSignals signals;
+        public TownLife life;
+        public NeedsSystem needs;
+        public MarketSystem market;
 
         /// <summary>Şu an kontrol edilen: motordaysa motor, yürüyorsa kurye.</summary>
         public Transform PlayerTransform => courier != null && courier.OnFoot ? courier.avatar.transform : player.transform;
@@ -73,6 +77,8 @@ namespace Kurye
 
             CleanScene();
             BuildWorld();
+            GameSettings.Load();
+            GameSettings.Apply();
             BuildUI();
             InitSystems();
         }
@@ -107,17 +113,30 @@ namespace Kurye
                 yaw = profile.yaw;
             }
             else HomeSpawn(out spawn, out yaw);
+            spawn.y = Mathf.Max(spawn.y, CityTerrain.Height(spawn) + 0.3f);
             player = ScooterController.Create(world, spawn, yaw);
             camRig = CameraRig.Create(player);
 
             var lights = new GameObject("SokakIsiklari").AddComponent<StreetLights>();
             lights.Init(city, time, camRig.transform);
 
+            signals = new GameObject("TrafikIsiklari").AddComponent<TrafficSignals>();
+            signals.Init(city);
             traffic = new GameObject("Trafik").AddComponent<TrafficManager>();
             traffic.Init(city, new System.Random(7));
             pedestrians = new GameObject("Yayalar").AddComponent<PedestrianManager>();
             pedestrians.Init(city, new System.Random(11));
             SpawnRestaurantStaff();
+        }
+
+        /// <summary>Kayıtlı konum yeni şehirde bir binanın içine denk geldiyse motoru en yakın yola al.</summary>
+        void EnsureFreeSpawn()
+        {
+            Physics.SyncTransforms();
+            var p = player.transform.position;
+            int mask = 1 << Layers.Default | 1 << Layers.Vehicle;
+            if (Physics.CheckCapsule(p + Vector3.up * 0.4f, p + Vector3.up * 1.4f, 0.35f, mask, QueryTriggerInteraction.Ignore))
+                player.ResetToRoad();
         }
 
         /// <summary>Evin önündeki şeritte, caddeye paralel başlangıç noktası.</summary>
@@ -199,11 +218,18 @@ namespace Kurye
             courier = gameObject.AddComponent<CourierController>();
             courier.Init(this);
             pedestrians.OnShift(time.CurrentShift);
+            life = new GameObject("SehirHayati").AddComponent<TownLife>();
+            life.Init(this);
+            needs = gameObject.AddComponent<NeedsSystem>();
+            needs.Init(this);
+            market = gameObject.AddComponent<MarketSystem>();
+            market.Init(this);
             GameEvents.ShiftChanged += OnShift;
         }
 
         void Start()
         {
+            EnsureFreeSpawn();
             if (SkipMenuOnce || AutoTest)
             {
                 SkipMenuOnce = false;
@@ -354,6 +380,35 @@ namespace Kurye
                 police.ClearHeat();
                 GameEvents.RaiseStatsChanged();
             });
+        }
+
+        // ------------------------------------------------------------------ bayılma
+
+        /// <summary>
+        /// Açlık veya uykusuzluktan bayılma: elindeki işler iptal, eve götürülürsün, 5 saat geçer,
+        /// hastane masrafı kesilir; tokluk ve enerji biraz toparlanır.
+        /// </summary>
+        public void Faint(string reason)
+        {
+            const int bill = 120;
+            profile.faints++;
+            foreach (var j in jobs.active.ToArray()) jobs.Fail(j, "Bayıldığın için iş iptal oldu.");
+            if (OnFoot) courier.ForceMount();
+            police.EndChase(false);
+            police.ClearHeat();
+            HomeSpawn(out var pos, out var yaw);
+            player.Teleport(pos, yaw);
+            player.StopEngine();
+            time.SkipTo((profile.hour + 5f) % 24f);
+            needs.Slept(2f);
+            profile.money -= bill;
+            profile.hunger = Mathf.Max(profile.hunger, 45f);
+            profile.energy = Mathf.Max(profile.energy, 55f);
+            hud?.Fade(2.5f);
+            GameEvents.RaiseBanner("BAYILDIN", Mats.Hex("ff4d4d"));
+            PushMessage("Acil Servis", $"{reason} Ambulansla getirildin, eve bırakıldın. Hastane masrafı {bill} TL. Düzenli ye ve uyu!", false);
+            GameEvents.RaiseStatsChanged();
+            SaveGame(false);
         }
 
         // ------------------------------------------------------------------ kayıt

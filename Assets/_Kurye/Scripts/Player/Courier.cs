@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Kurye
@@ -38,6 +39,7 @@ namespace Kurye
 
         public void Teleport(Vector3 pos, float yaw)
         {
+            pos.y = Mathf.Max(pos.y, CityTerrain.Height(pos) + 0.05f);
             cc.enabled = false;
             transform.SetPositionAndRotation(pos, Quaternion.Euler(0, yaw, 0));
             cc.enabled = true;
@@ -57,7 +59,8 @@ namespace Kurye
             float fwd = controlEnabled ? GameInput.Throttle : 0f;
             float turn = controlEnabled ? GameInput.Steer : 0f;
             transform.Rotate(0, turn * TurnRate * dt, 0);
-            float speed = (GameInput.Run && fwd > 0 ? RunSpeed : WalkSpeed) * (fwd < 0 ? 0.6f : 1f);
+            float needs = GameManager.I != null && GameManager.I.needs != null ? GameManager.I.needs.SpeedFactor : 1f;
+            float speed = (GameInput.Run && fwd > 0 ? RunSpeed : WalkSpeed) * (fwd < 0 ? 0.6f : 1f) * needs;
             var move = transform.forward * (fwd * speed);
             vy = cc.isGrounded ? -2f : vy - 20f * dt;
             cc.Move((move + Vector3.up * vy) * dt);
@@ -66,7 +69,14 @@ namespace Kurye
             if (v > 0.1f) rig.Walk(v / 1.4f, dt);
             else if (Mathf.Abs(turn) > 0.1f) rig.Walk(0.5f, dt);
             else rig.Idle(dt);
-            if (transform.position.y < -5f) Teleport(transform.position + Vector3.up * 8f, transform.eulerAngles.y);
+            var tp = transform.position;
+            if (tp.y < -5f || tp.y < CityTerrain.Height(tp) - 1.2f) Teleport(tp + Vector3.up * 8f, transform.eulerAngles.y);
+        }
+
+        /// <summary>Kapı engelleri (motor girmesin diye) yürüyen kuryeyi durdurmaz.</summary>
+        public void IgnoreBarriers(IEnumerable<Collider> barriers)
+        {
+            foreach (var b in barriers) if (b != null) Physics.IgnoreCollision(cc, b, true);
         }
     }
 
@@ -94,7 +104,19 @@ namespace Kurye
         {
             gm = g;
             avatar = CourierAvatar.Create(null);
+            avatar.IgnoreBarriers(g.city.vehicleBarriers);
             avatar.gameObject.SetActive(false);
+        }
+
+        /// <summary>Bayılma vb.: kontrolsüz motora bindir (paket elde olsa bile).</summary>
+        public void ForceMount()
+        {
+            if (!OnFoot) return;
+            OnFoot = false;
+            SetBoxOpen(false);
+            avatar.gameObject.SetActive(false);
+            gm.player.Park(false);
+            gm.camRig.FollowScooter();
         }
 
         void Update()
@@ -135,6 +157,8 @@ namespace Kurye
             var right = s.TransformPoint(new Vector3(0.95f, 0.1f, -0.1f));
             bool leftBlocked = Physics.CheckCapsule(left + Vector3.up * 0.4f, left + Vector3.up * 1.5f, 0.28f, 1 << Layers.Default, QueryTriggerInteraction.Ignore);
             avatar.gameObject.SetActive(true);
+            // Unity nesne yeniden açılınca çarpışma yoksaymayı sıfırlar: her inişte tekrar uygula
+            avatar.IgnoreBarriers(gm.city.vehicleBarriers);
             avatar.Teleport(leftBlocked ? right : left, s.eulerAngles.y);
             avatar.SetCarrying(gm.jobs.HandsJob != null);
             gm.camRig.FollowAvatar(avatar);

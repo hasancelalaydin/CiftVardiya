@@ -14,6 +14,7 @@ namespace Kurye
 
         Transform player;
         float replanTimer;
+        static readonly List<int> routeNodes = new List<int>();
         float flashT;
         AudioSource siren;
 
@@ -53,6 +54,7 @@ namespace Kurye
         public void Park(Vector3 pos, float yaw)
         {
             mode = Mode.Parked;
+            pos = CityTerrain.OnGround(pos);
             transform.position = pos;
             transform.rotation = Quaternion.Euler(0, yaw, 0);
             rb.position = pos;
@@ -72,11 +74,11 @@ namespace Kurye
             if (mode != Mode.Chase) return;
             mode = Mode.Patrol;
             // en yakın kavşaktan devriyeye dön
-            waypoints.Clear();
+            ClearWaypoints();
             int a = graph.Nearest(transform.position);
             prevNode = a;
             curNode = ChooseNext(-1, a);
-            waypoints.Add(graph.Pos(a));
+            AddWaypoint(graph.Pos(a));
             AddSegment(a, curNode);
             SetLights(0);
         }
@@ -111,24 +113,29 @@ namespace Kurye
             if (dist < 34f && CanSee(pp, 34f))
             {
                 // doğrudan oyuncuya sür
-                Steer(pp, dt, dist < 7f ? chaseSpeed * 0.45f : chaseSpeed);
-                waypoints.Clear();
+                // yaklaşınca oyuncunun hızına in ve ~5 m kala dur (kinematik araç motoru ezip itmesin;
+                // yakalanma 7 m içinde sayıldığı için durunca da tutuklayabilir)
+                float playerV = GameManager.I != null ? GameManager.I.PlayerSpeedKmh / 3.6f : 0f;
+                Steer(pp, dt, Mathf.Clamp(playerV + (dist - 5f) * 1.5f, 0f, chaseSpeed));
+                ClearWaypoints();
                 return;
             }
             replanTimer -= dt;
             if (replanTimer <= 0 || waypoints.Count == 0)
             {
                 replanTimer = 0.8f;
-                waypoints.Clear();
-                int a = graph.Nearest(transform.position + transform.forward * 15f);
-                int b = graph.Nearest(pp);
-                foreach (var n in graph.Path(a, b)) waypoints.Add(graph.Pos(n));
-                waypoints.Add(pp);
+                ClearWaypoints();
+                // aracın bulunduğu cadde ve gidiş yönünden: gereksiz U dönüşü ve geri kavşağa dönme yok
+                var router = graph.Router;
+                router.Route(transform.position, transform.forward, pp, routeNodes, out _, out var goal);
+                foreach (var n in routeNodes) AddWaypoint(graph.Pos(n));
+                AddWaypoint(router.PointOf(goal));
+                AddWaypoint(pp);
             }
             if (waypoints.Count > 0)
             {
                 Steer(waypoints[0], dt, chaseSpeed);
-                if (Flat(transform.position, waypoints[0]) < 6f) waypoints.RemoveAt(0);
+                if (Flat(transform.position, waypoints[0]) < 6f) RemoveFirst();
             }
         }
 
@@ -395,7 +402,8 @@ namespace Kurye
                 int a = rnd.Next(g.Count);
                 float d = Vector3.Distance(g.Pos(a), p);
                 if (d < minDist || d > maxDist) continue;
-                g.Neighbors(a, nb);
+                g.Neighbors(a, nb, true);
+                if (nb.Count == 0) continue;
                 var car = PoliceCar.Spawn(transform, g, a, nb[rnd.Next(nb.Count)], rnd);
                 cars.Add(car);
                 return car;
@@ -414,7 +422,7 @@ namespace Kurye
                 if (Vector3.Distance(pos, gm.PlayerPos) < 120f) continue;
                 if (checkpoints.Exists(c => Vector3.Distance(c, pos) < 150f)) continue;
                 checkpoints.Add(pos);
-                g.Neighbors(g.Id(i, j), nb);
+                g.Neighbors(g.Id(i, j), nb, true);
                 var car1 = PoliceCar.Spawn(transform, g, g.Id(i, j), nb[0], rnd);
                 car1.Park(pos + new Vector3(5.5f, 0, 9f), 35f);
                 var car2 = PoliceCar.Spawn(transform, g, g.Id(i, j), nb[0], rnd);

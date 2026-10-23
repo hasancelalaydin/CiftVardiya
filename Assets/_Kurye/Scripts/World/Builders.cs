@@ -48,7 +48,35 @@ namespace Kurye
             armR.localRotation = Quaternion.Euler(-72f, 0, 10f);
         }
 
-        public void SetWaving(bool on) => waveT = on ? 0 : -1;
+        /// <summary>El sallamayı aç/kapa. Her karede çağrılabilir: sadece durum değişince sıfırlar (yoksa kol havada donuyordu).</summary>
+        public void SetWaving(bool on)
+        {
+            if (on == waveT >= 0) return;
+            waveT = on ? 0 : -1;
+        }
+
+        /// <summary>Sandalyede oturma: bacaklar öne, kollar masada.</summary>
+        public void Sit(float dt)
+        {
+            phase += dt;
+            legL.localRotation = legR.localRotation = Quaternion.Euler(-82f, 0, 0);
+            upper.localPosition = new Vector3(0, Mathf.Sin(phase * 1.3f) * 0.006f, 0);
+            if (waveT < 0)
+            {
+                armL.localRotation = Quaternion.Euler(-55f + Mathf.Sin(phase * 0.7f) * 6f, 0, 6);
+                armR.localRotation = Quaternion.Euler(-48f, 0, -6);
+            }
+        }
+
+        /// <summary>Pompacı / kasiyer: kolu uzatıp iş yapıyor gibi.</summary>
+        public void Work(float dt)
+        {
+            phase += dt;
+            legL.localRotation = legR.localRotation = Quaternion.identity;
+            upper.localPosition = Vector3.zero;
+            armR.localRotation = Quaternion.Euler(-70f + Mathf.Sin(phase * 2.4f) * 8f, 0, -8f);
+            armL.localRotation = Quaternion.Euler(-20f, 0, 6f);
+        }
 
         void LateUpdate()
         {
@@ -86,6 +114,7 @@ namespace Kurye
     public static class Builders
     {
         static readonly Dictionary<string, Mesh> meshes = new Dictionary<string, Mesh>();
+        static readonly Dictionary<string, MeshBuilder> sources = new Dictionary<string, MeshBuilder>();
 
         static Mesh M(string key, Action<MeshBuilder> build)
         {
@@ -94,6 +123,7 @@ namespace Kurye
             build(b);
             m = b.ToMesh(key);
             meshes[key] = m;
+            sources[key] = b;
             return m;
         }
 
@@ -134,19 +164,64 @@ namespace Kurye
             Mats.Hex("2b1d14"), Mats.Hex("4a3020"), Mats.Hex("111111"), Mats.Hex("8a6a3a"), Mats.Hex("9a9a9a")
         };
 
+        // Kafa: pürüzsüz elipsoit (merkez 1.64, yarıçap 0.135 x 0.155 x 0.145). Saç ayrı bir kabuk: kafadan her yerde
+        // ~%12 dışarıda, yüzün üstünde biter. Eskiden ikisi de pürüzlü küreydi ve yüzeyler iç içe geçiyordu:
+        // saç kafanın içine giriyor, yer yer titreşiyordu (z-fighting), gözler kafaya gömülüyordu.
+        const float HeadY = 1.64f;
+        static readonly Vector3 HeadR = new Vector3(0.135f, 0.155f, 0.145f);
+
+        // Kurye kaskı: pürüzsüz elipsoit; vizör aynı elipsoidin %3.5 büyüğü üzerinde düz kenarlı ön bant (kaskı sarar)
+        static readonly Vector3 HelmetR = new Vector3(0.19f, 0.18f, 0.2f);
+        static void Visor(MeshBuilder b, Matrix4x4 m) => b.EllipsoidBand(m, HelmetR * 1.035f, -68f, 68f, -24f, 12f, 16, 4);
+
+        /// <summary>Kafa elipsoidinin (x, y) noktasındaki ön yüz derinliği; y kafa merkezine göre.</summary>
+        static float FaceZ(float x, float y) =>
+            HeadR.z * Mathf.Sqrt(Mathf.Max(0f, 1f - (x / HeadR.x) * (x / HeadR.x) - (y / HeadR.y) * (y / HeadR.y)));
+
+        /// <summary>Yüze yarı gömülü küçük kutu (göz, kaş, ağız): ön yüzü elipsoidin ~4 mm önünde.</summary>
+        static void FaceBox(MeshBuilder b, float x, float y, Vector3 size)
+        {
+            float z = FaceZ(x, y) - size.z * 0.5f + 0.004f;
+            // yüzün eğimine göre hafif döndür ki yanlardaki göz kenarı havada kalmasın
+            float yaw = Mathf.Asin(Mathf.Clamp(x / HeadR.x, -1f, 1f)) * Mathf.Rad2Deg * 0.6f;
+            b.Box(Matrix4x4.TRS(new Vector3(x, HeadY + y, z), Quaternion.Euler(0, yaw, 0), Vector3.one), size, Vector2.one);
+        }
+
+        /// <summary>Saç stilleri: 0 kısa, 1 uzun (enseye iner), 2 topuz, 3 kel.</summary>
+        static Mesh HairMesh(int style) => M("p_hair3_" + style, b =>
+        {
+            var r = new Vector3(HeadR.x * 1.12f, HeadR.y * 1.1f, HeadR.z * 1.12f);
+            var m = T(0, HeadY + 0.012f, -0.006f);
+            switch (style)
+            {
+                case 1:
+                    b.PartialBlob(m, r, v => v.y > 0.22f || (v.z < -0.1f && v.y > -0.85f) || (Mathf.Abs(v.x) > 0.75f && v.y > -0.6f && v.z < 0.25f));
+                    break;
+                case 2:
+                    b.PartialBlob(m, r, v => v.y > 0.25f || (v.z < -0.3f && v.y > -0.4f));
+                    b.Blob(T(0, HeadY + 0.13f, -0.13f), new Vector3(0.07f, 0.065f, 0.07f), 4, 0f, 2);
+                    break;
+                default:
+                    b.PartialBlob(m, r, v => v.y > 0.25f || (v.z < -0.35f && v.y > -0.45f) || (Mathf.Abs(v.x) > 0.8f && v.y > 0f && v.z < 0f));
+                    break;
+            }
+        });
+
         public static PersonRig Person(Transform parent, Vector3 pos, float yaw, System.Random rnd, Color? shirtOverride = null,
-            bool hat = false, Color? hatColor = null)
+            bool hat = false, Color? hatColor = null, float scale = 1f, bool cull = true)
         {
             Color shirt = shirtOverride ?? ClothColors[rnd.Next(ClothColors.Length)];
             Color pants = ClothColors[rnd.Next(ClothColors.Length)] * 0.7f;
             pants.a = 1;
             Color skin = SkinTones[rnd.Next(SkinTones.Length)];
             Color hair = HairColors[rnd.Next(HairColors.Length)];
+            int hairStyle = rnd.Next(10) switch { < 5 => 0, < 7 => 1, < 9 => 2, _ => 3 };
 
             var root = new GameObject("Kisi").transform;
             root.SetParent(parent, false);
             root.position = pos;
             root.rotation = Quaternion.Euler(0, yaw, 0);
+            root.localScale = Vector3.one * scale;
             var rig = root.gameObject.AddComponent<PersonRig>();
 
             var upper = new GameObject("Ust").transform;
@@ -162,47 +237,195 @@ namespace Kurye
             });
             var armMesh = M("p_arm", b => b.Box(T(0, -0.27f, 0), new Vector3(0.12f, 0.56f, 0.13f), Vector2.one));
             var handMesh = M("p_hand", b => b.Box(T(0, -0.6f, 0), new Vector3(0.1f, 0.12f, 0.11f), Vector2.one));
-            var headMesh = M("p_head", b =>
+            var headMesh = M("p_head3", b =>
             {
-                b.Blob(T(0, 1.64f, 0), new Vector3(0.14f, 0.16f, 0.15f), 3, 0.05f);
-                b.Box(T(0, 1.5f, 0), new Vector3(0.1f, 0.1f, 0.1f), Vector2.one);
+                b.Blob(T(0, HeadY, 0), HeadR, 3, 0f, 2);
+                b.Cylinder(T(0, 1.5f, -0.01f), 0.055f, 0.14f, 8);                                   // boyun
+                b.Box(T(0, HeadY - 0.02f, FaceZ(0, -0.02f) + 0.01f), new Vector3(0.03f, 0.045f, 0.035f), Vector2.one); // burun
+                b.Box(T(-HeadR.x, HeadY, 0), new Vector3(0.03f, 0.05f, 0.04f), Vector2.one);              // kulaklar
+                b.Box(T(HeadR.x, HeadY, 0), new Vector3(0.03f, 0.05f, 0.04f), Vector2.one);
             });
-            var hairMesh = M("p_hair", b => b.Blob(T(0, 1.71f, -0.02f), new Vector3(0.155f, 0.1f, 0.165f), 9, 0.08f));
-            var eyeMesh = M("p_eyes", b =>
+            // gözler, kaşlar ve ağız yüz yüzeyine yarı gömülü: her biri kendi noktasındaki yüz derinliğine oturur
+            // (eskiden hepsi tek bir z'deydi; yanlardaki gözler yüzden taşıyordu)
+            var eyeMesh = M("p_eyes3", b =>
             {
-                b.Box(T(-0.05f, 1.66f, 0.142f), new Vector3(0.03f, 0.035f, 0.01f), Vector2.one);
-                b.Box(T(0.05f, 1.66f, 0.142f), new Vector3(0.03f, 0.035f, 0.01f), Vector2.one);
+                FaceBox(b, -0.048f, 0.025f, new Vector3(0.028f, 0.032f, 0.012f));
+                FaceBox(b, 0.048f, 0.025f, new Vector3(0.028f, 0.032f, 0.012f));
+                FaceBox(b, -0.048f, 0.064f, new Vector3(0.042f, 0.01f, 0.012f));
+                FaceBox(b, 0.048f, 0.064f, new Vector3(0.042f, 0.01f, 0.012f));
+                FaceBox(b, 0f, -0.075f, new Vector3(0.05f, 0.01f, 0.012f)); // ağız
             });
-            var hatMesh = M("p_hat", b =>
+            var hatMesh = M("p_hat2", b =>
             {
-                b.Cylinder(T(0, 1.77f, 0), 0.165f, 0.1f, 10);
-                b.Box(T(0, 1.735f, 0.15f), new Vector3(0.26f, 0.025f, 0.16f), Vector2.one);
+                b.Cylinder(T(0, HeadY + 0.125f, -0.005f), HeadR.x * 1.18f, 0.11f, 12, true, HeadR.x * 1.08f);
+                b.Cylinder(T(0, HeadY + 0.07f, -0.005f), HeadR.z * 1.12f, 0.02f, 12);
+                b.Box(T(0, HeadY + 0.08f, HeadR.z + 0.06f), new Vector3(0.24f, 0.022f, 0.14f), Vector2.one);
             });
 
             Material shirtM = Mats.Lit(shirt), pantsM = Mats.Lit(pants), skinM = Mats.Lit(skin, 0.25f);
-            Material shoeM = Mats.Lit(Mats.Hex("2a2522")), hairM = Mats.Lit(hair), eyeM = Mats.Lit(Color.black);
+            Material shoeM = Mats.Lit(Mats.Hex("2a2522")), hairM = Mats.Lit(hair), eyeM = Mats.Lit(Mats.Hex("1b1410"));
             int layer = Layers.Default;
 
+            // küçük parçalar (göz, saç/şapka, ayakkabı, el) gölge düşürmez: yüzlerce kişide gölge geçişi ciddi yük
             Part("Govde", upper, torsoMesh, shirtM, Vector3.zero, Quaternion.identity, layer);
             Part("Kafa", upper, headMesh, skinM, Vector3.zero, Quaternion.identity, layer);
             Part("Goz", upper, eyeMesh, eyeM, Vector3.zero, Quaternion.identity, layer, false);
-            if (hat) Part("Sapka", upper, hatMesh, Mats.Lit(hatColor ?? shirt), Vector3.zero, Quaternion.identity, layer);
-            else Part("Sac", upper, hairMesh, hairM, Vector3.zero, Quaternion.identity, layer);
+            if (hat) Part("Sapka", upper, hatMesh, Mats.Lit(hatColor ?? shirt), Vector3.zero, Quaternion.identity, layer, false);
+            else if (hairStyle != 3) Part("Sac", upper, HairMesh(hairStyle), hairM, Vector3.zero, Quaternion.identity, layer, false);
 
             rig.legL = Part("BacakL", root, legMesh, pantsM, new Vector3(-0.1f, 0.88f, 0), Quaternion.identity, layer).transform;
             rig.legR = Part("BacakR", root, legMesh, pantsM, new Vector3(0.1f, 0.88f, 0), Quaternion.identity, layer).transform;
-            Part("Ayakkabi", rig.legL, shoeMesh, shoeM, Vector3.zero, Quaternion.identity, layer);
-            Part("Ayakkabi", rig.legR, shoeMesh, shoeM, Vector3.zero, Quaternion.identity, layer);
+            Part("Ayakkabi", rig.legL, shoeMesh, shoeM, Vector3.zero, Quaternion.identity, layer, false);
+            Part("Ayakkabi", rig.legR, shoeMesh, shoeM, Vector3.zero, Quaternion.identity, layer, false);
             rig.armL = Part("KolL", upper, armMesh, shirtM, new Vector3(-0.29f, 1.45f, 0), Quaternion.identity, layer).transform;
             rig.armR = Part("KolR", upper, armMesh, shirtM, new Vector3(0.29f, 1.45f, 0), Quaternion.identity, layer).transform;
-            Part("El", rig.armL, handMesh, skinM, Vector3.zero, Quaternion.identity, layer);
-            Part("El", rig.armR, handMesh, skinM, Vector3.zero, Quaternion.identity, layer);
+            Part("El", rig.armL, handMesh, skinM, Vector3.zero, Quaternion.identity, layer, false);
+            Part("El", rig.armR, handMesh, skinM, Vector3.zero, Quaternion.identity, layer, false);
+
+            // uzaktaki kişileri çizme (~110 m): kalabalık akşamlarda yüzlerce parça kare hızını düşürüyordu
+            if (cull)
+            {
+                var lod = root.gameObject.AddComponent<LODGroup>();
+                lod.SetLODs(new[] { new LOD(0.015f, root.GetComponentsInChildren<Renderer>(true)) });
+                lod.RecalculateBounds();
+            }
             return rig;
         }
 
         // ------------------------------------------------------------------ Araba
 
-        public enum CarStyle { Sedan, Taxi, Police, Van }
+        public enum CarStyle { Sedan, Taxi, Police, Van, Bus, Truck }
+
+        /// <summary>Araç boyu (çarpışma kutusu ve trafik aralığı için).</summary>
+        public static float CarLength(CarStyle s) => s == CarStyle.Bus ? 10.5f : s == CarStyle.Truck ? 7.2f : s == CarStyle.Van ? 4.8f : 4.2f;
+        public static float CarHeight(CarStyle s) => s == CarStyle.Bus ? 3.1f : s == CarStyle.Truck ? 3.0f : s == CarStyle.Van ? 2.0f : 1.65f;
+
+        struct Piece { public string key; public Mesh mesh; public Material mat; public bool shadow; public string name; }
+
+        /// <summary>Aracın parçaları (paylaşılan mesh + malzeme). Hem hareketli araçlar hem birleştirilmiş park etmiş araçlar kullanır.</summary>
+        static List<Piece> CarPieces(Color bodyColor, CarStyle style)
+        {
+            var list = new List<Piece>();
+            void Add(string name, string key, Action<MeshBuilder> build, Material mat, bool shadow = true) =>
+                list.Add(new Piece { name = name, key = key, mesh = M(key, build), mat = mat, shadow = shadow });
+
+            var glass = Mats.Lit(Mats.Hex("1c2733"), 0.9f);
+            var dark = Mats.Lit(Mats.Hex("1e1e1e"));
+            var head = Mats.Emissive(Color.white, Mats.Hex("fff4d6"), 1.5f);
+            var rear = Mats.Emissive(Mats.Hex("b0201a"), Mats.Hex("ff2a1a"), 1.2f);
+            var body = Mats.Lit(bodyColor, 0.55f, 0.1f);
+
+            if (style == CarStyle.Bus || style == CarStyle.Truck)
+            {
+                bool bus = style == CarStyle.Bus;
+                float len = CarLength(style), hgt = CarHeight(style);
+                string k = bus ? "bus" : "truck";
+                Add("Kasa", "c_body_" + k, b =>
+                {
+                    if (bus)
+                    {
+                        b.Box(T(0, 0.55f + (hgt - 0.55f) / 2, 0), new Vector3(2.5f, hgt - 0.55f, len), Vector2.one);
+                    }
+                    else
+                    {
+                        b.Box(T(0, 1.35f, len / 2 - 1.1f), new Vector3(2.3f, 1.9f, 2.0f), Vector2.one);       // kabin
+                        b.Box(T(0, 0.75f, 0), new Vector3(2.2f, 0.4f, len - 0.2f), Vector2.one);             // şasi
+                    }
+                }, body);
+                if (!bus)
+                    Add("Yuk", "c_cargo_truck", b => b.Box(T(0, 1.75f, -0.9f), new Vector3(2.45f, 2.5f, len - 2.4f), new Vector2(0.25f, 0.25f)),
+                        Mats.Lit(Mats.Hex("e8e4da"), 0.3f));
+                Add("Cam", "c_glass_" + k, b =>
+                {
+                    if (bus)
+                    {
+                        b.Box(T(0, 2.1f, 0.2f), new Vector3(2.54f, 0.95f, len - 1.4f), Vector2.one);            // yan cam bandı
+                        b.Box(T(0, 1.9f, len / 2 + 0.01f), new Vector3(2.3f, 1.3f, 0.06f), Vector2.one);       // ön cam
+                    }
+                    else b.Box(TR(0, 1.75f, len / 2 - 0.1f, 8, 0, 0), new Vector3(2.1f, 0.85f, 0.1f), Vector2.one);
+                }, glass);
+                Add("Lastik", "c_dark_" + k, b =>
+                {
+                    float wz = len / 2 - 1.3f;
+                    foreach (var sx in new[] { -1.1f, 1.1f })
+                    foreach (var sz in new[] { -wz, wz })
+                        b.Cylinder(TR(sx, 0.48f, sz, 0, 0, 90), 0.48f, 0.34f, 10);
+                    b.Box(T(0, 0.45f, len / 2 + 0.05f), new Vector3(2.4f, 0.3f, 0.14f), Vector2.one);
+                    b.Box(T(0, 0.45f, -len / 2 - 0.05f), new Vector3(2.4f, 0.3f, 0.14f), Vector2.one);
+                }, dark);
+                Add("OnFar", "c_fl_" + k, b =>
+                {
+                    b.Box(T(-0.85f, 0.85f, len / 2 + 0.03f), new Vector3(0.36f, 0.16f, 0.05f), Vector2.one);
+                    b.Box(T(0.85f, 0.85f, len / 2 + 0.03f), new Vector3(0.36f, 0.16f, 0.05f), Vector2.one);
+                }, head, false);
+                Add("ArkaFar", "c_rl_" + k, b =>
+                {
+                    b.Box(T(-0.95f, 0.9f, -len / 2 - 0.03f), new Vector3(0.3f, 0.2f, 0.05f), Vector2.one);
+                    b.Box(T(0.95f, 0.9f, -len / 2 - 0.03f), new Vector3(0.3f, 0.2f, 0.05f), Vector2.one);
+                }, rear, false);
+                if (bus)
+                    Add("Serit", "c_stripe_bus", b => b.Box(T(0, 1.2f, 0), new Vector3(2.52f, 0.25f, len - 0.4f), Vector2.one), Mats.Lit(Mats.Hex("2e86c1")));
+                return list;
+            }
+
+            bool van = style == CarStyle.Van;
+            float l = CarLength(style);
+            Add("Kasa", van ? "c_body_van" : "c_body", b =>
+            {
+                if (van)
+                {
+                    b.Box(T(0, 0.65f, 0), new Vector3(1.9f, 0.7f, l), Vector2.one);
+                    b.Box(T(0, 1.45f, -0.45f), new Vector3(1.88f, 0.95f, 3.7f), Vector2.one);
+                }
+                else
+                {
+                    b.Box(T(0, 0.62f, 0), new Vector3(1.8f, 0.6f, l), Vector2.one);
+                    b.Box(T(0, 0.96f, 0.05f), new Vector3(1.74f, 0.14f, 4.0f), Vector2.one);
+                    b.Box(T(0, 1.63f, -0.3f), new Vector3(1.58f, 0.07f, 2.0f), Vector2.one);
+                }
+            }, body);
+            Add("Cam", van ? "c_glass_van" : "c_glass", b =>
+            {
+                if (van) b.Box(TR(0, 1.45f, 1.45f, 18, 0, 0), new Vector3(1.8f, 0.8f, 0.2f), Vector2.one);
+                else b.Box(T(0, 1.32f, -0.3f), new Vector3(1.56f, 0.58f, 2.1f), Vector2.one);
+            }, glass);
+            Add("Lastik", van ? "c_dark_van" : "c_dark", b =>
+            {
+                float wz = van ? 1.6f : 1.32f;
+                foreach (var sx in new[] { -0.86f, 0.86f })
+                foreach (var sz in new[] { -wz, wz })
+                    b.Cylinder(TR(sx, 0.36f, sz, 0, 0, 90), 0.36f, 0.26f, 10);
+                b.Box(T(0, 0.42f, l / 2 + 0.04f), new Vector3(1.84f, 0.22f, 0.16f), Vector2.one);
+                b.Box(T(0, 0.42f, -l / 2 - 0.04f), new Vector3(1.84f, 0.22f, 0.16f), Vector2.one);
+                b.Box(T(0, 0.66f, l / 2 + 0.01f), new Vector3(0.8f, 0.16f, 0.04f), Vector2.one);
+            }, dark);
+            Add("OnFar", van ? "c_fl_van" : "c_fl", b =>
+            {
+                b.Box(T(-0.62f, 0.8f, l / 2 + 0.01f), new Vector3(0.36f, 0.13f, 0.05f), Vector2.one);
+                b.Box(T(0.62f, 0.8f, l / 2 + 0.01f), new Vector3(0.36f, 0.13f, 0.05f), Vector2.one);
+            }, head, false);
+            Add("ArkaFar", van ? "c_rl_van" : "c_rl", b =>
+            {
+                b.Box(T(-0.64f, 0.82f, -l / 2 - 0.01f), new Vector3(0.34f, 0.13f, 0.05f), Vector2.one);
+                b.Box(T(0.64f, 0.82f, -l / 2 - 0.01f), new Vector3(0.34f, 0.13f, 0.05f), Vector2.one);
+            }, rear, false);
+            Add("Plaka", van ? "c_plate_van" : "c_plate", b =>
+            {
+                b.Box(T(0, 0.45f, l / 2 + 0.13f), new Vector3(0.5f, 0.12f, 0.02f), Vector2.one);
+                b.Box(T(0, 0.45f, -l / 2 - 0.13f), new Vector3(0.5f, 0.12f, 0.02f), Vector2.one);
+            }, Mats.Lit(Color.white), false);
+            if (style == CarStyle.Taxi)
+                Add("Tabela", "c_taxi_sign", b => b.Box(T(0, 1.76f, -0.3f), new Vector3(0.7f, 0.2f, 0.3f), Vector2.one),
+                    Mats.Emissive(Mats.Hex("ffe9a0"), Mats.Hex("ffd966"), 0.6f));
+            return list;
+        }
+
+        /// <summary>Park etmiş araç: parçaları şehir mesh'ine birleştirir (tek tek nesne yok, draw call artmaz).</summary>
+        public static void CarStatic(BatchSet batch, Matrix4x4 m, Color bodyColor, CarStyle style)
+        {
+            foreach (var p in CarPieces(bodyColor, style))
+                batch[p.mat].Append(sources[p.key], m);
+        }
 
         public static CarParts Car(Transform parent, Color bodyColor, CarStyle style, int layer)
         {
@@ -211,60 +434,9 @@ namespace Kurye
             root.SetParent(parent, false);
             parts.root = root;
 
-            bool van = style == CarStyle.Van;
-            float len = van ? 4.8f : 4.2f;
-            var bodyMesh = M(van ? "c_body_van" : "c_body", b =>
-            {
-                if (van)
-                {
-                    b.Box(T(0, 0.65f, 0), new Vector3(1.9f, 0.7f, len), Vector2.one);
-                    b.Box(T(0, 1.45f, -0.45f), new Vector3(1.88f, 0.95f, 3.7f), Vector2.one);
-                }
-                else
-                {
-                    b.Box(T(0, 0.62f, 0), new Vector3(1.8f, 0.6f, len), Vector2.one);
-                    b.Box(T(0, 0.96f, 0.05f), new Vector3(1.74f, 0.14f, 4.0f), Vector2.one);
-                    b.Box(T(0, 1.63f, -0.3f), new Vector3(1.58f, 0.07f, 2.0f), Vector2.one);
-                }
-            });
-            var glassMesh = M(van ? "c_glass_van" : "c_glass", b =>
-            {
-                if (van) b.Box(TR(0, 1.45f, 1.45f, 18, 0, 0), new Vector3(1.8f, 0.8f, 0.2f), Vector2.one);
-                else b.Box(T(0, 1.32f, -0.3f), new Vector3(1.56f, 0.58f, 2.1f), Vector2.one);
-            });
-            var darkMesh = M(van ? "c_dark_van" : "c_dark", b =>
-            {
-                float wz = van ? 1.6f : 1.32f;
-                foreach (var sx in new[] { -0.86f, 0.86f })
-                foreach (var sz in new[] { -wz, wz })
-                    b.Cylinder(TR(sx, 0.36f, sz, 0, 0, 90), 0.36f, 0.26f, 10);
-                b.Box(T(0, 0.42f, len / 2 + 0.04f), new Vector3(1.84f, 0.22f, 0.16f), Vector2.one);
-                b.Box(T(0, 0.42f, -len / 2 - 0.04f), new Vector3(1.84f, 0.22f, 0.16f), Vector2.one);
-                b.Box(T(0, 0.66f, len / 2 + 0.01f), new Vector3(0.8f, 0.16f, 0.04f), Vector2.one);
-            });
-            var frontLightMesh = M(van ? "c_fl_van" : "c_fl", b =>
-            {
-                b.Box(T(-0.62f, 0.8f, len / 2 + 0.01f), new Vector3(0.36f, 0.13f, 0.05f), Vector2.one);
-                b.Box(T(0.62f, 0.8f, len / 2 + 0.01f), new Vector3(0.36f, 0.13f, 0.05f), Vector2.one);
-            });
-            var rearLightMesh = M(van ? "c_rl_van" : "c_rl", b =>
-            {
-                b.Box(T(-0.64f, 0.82f, -len / 2 - 0.01f), new Vector3(0.34f, 0.13f, 0.05f), Vector2.one);
-                b.Box(T(0.64f, 0.82f, -len / 2 - 0.01f), new Vector3(0.34f, 0.13f, 0.05f), Vector2.one);
-            });
-            var plateMesh = M(van ? "c_plate_van" : "c_plate", b =>
-            {
-                b.Box(T(0, 0.45f, len / 2 + 0.13f), new Vector3(0.5f, 0.12f, 0.02f), Vector2.one);
-                b.Box(T(0, 0.45f, -len / 2 - 0.13f), new Vector3(0.5f, 0.12f, 0.02f), Vector2.one);
-            });
-
             var rs = new List<Renderer>();
-            rs.Add(Part("Kasa", root, bodyMesh, Mats.Lit(bodyColor, 0.55f, 0.1f), Vector3.zero, Quaternion.identity, layer).GetComponent<Renderer>());
-            rs.Add(Part("Cam", root, glassMesh, Mats.Lit(Mats.Hex("1c2733"), 0.9f), Vector3.zero, Quaternion.identity, layer).GetComponent<Renderer>());
-            rs.Add(Part("Lastik", root, darkMesh, Mats.Lit(Mats.Hex("1e1e1e")), Vector3.zero, Quaternion.identity, layer).GetComponent<Renderer>());
-            rs.Add(Part("OnFar", root, frontLightMesh, Mats.Emissive(Color.white, Mats.Hex("fff4d6"), 1.5f), Vector3.zero, Quaternion.identity, layer, false).GetComponent<Renderer>());
-            rs.Add(Part("ArkaFar", root, rearLightMesh, Mats.Emissive(Mats.Hex("b0201a"), Mats.Hex("ff2a1a"), 1.2f), Vector3.zero, Quaternion.identity, layer, false).GetComponent<Renderer>());
-            rs.Add(Part("Plaka", root, plateMesh, Mats.Lit(Color.white), Vector3.zero, Quaternion.identity, layer, false).GetComponent<Renderer>());
+            foreach (var p in CarPieces(bodyColor, style))
+                rs.Add(Part(p.name, root, p.mesh, p.mat, Vector3.zero, Quaternion.identity, layer, p.shadow).GetComponent<Renderer>());
 
             if (style == CarStyle.Police)
             {
@@ -293,11 +465,6 @@ namespace Kurye
                 text.gameObject.layer = layer;
                 var text2 = Label(root, "POLİS", new Vector3(-0.93f, 0.95f, 0.2f), Quaternion.Euler(0, 90, 0), 0.045f, Color.white);
                 text2.gameObject.layer = layer;
-            }
-            else if (style == CarStyle.Taxi)
-            {
-                var sign = M("c_taxi_sign", b => b.Box(T(0, 1.76f, -0.3f), new Vector3(0.7f, 0.2f, 0.3f), Vector2.one));
-                rs.Add(Part("Tabela", root, sign, Mats.Emissive(Mats.Hex("ffe9a0"), Mats.Hex("ffd966"), 0.6f), Vector3.zero, Quaternion.identity, layer).GetComponent<Renderer>());
             }
             parts.renderers = rs.ToArray();
             return parts;
@@ -438,9 +605,9 @@ namespace Kurye
                 b.Box(T(-0.33f, 1.1f, 0.44f), new Vector3(0.11f, 0.11f, 0.13f), Vector2.one);
                 b.Box(T(0.33f, 1.1f, 0.44f), new Vector3(0.11f, 0.11f, 0.13f), Vector2.one);
             });
-            var head = M("r_head", b => b.Blob(T(0, 1.68f, -0.2f), new Vector3(0.14f, 0.15f, 0.15f), 3, 0.04f));
-            var helm = M("r_helmet", b => b.Blob(T(0, 1.73f, -0.22f), new Vector3(0.19f, 0.17f, 0.2f), 5, 0.03f));
-            var vis = M("r_visor", b => b.Box(TR(0, 1.7f, -0.04f, 10, 0, 0), new Vector3(0.26f, 0.09f, 0.05f), Vector2.one));
+            var head = M("r_head2", b => b.Blob(T(0, 1.68f, -0.2f), new Vector3(0.14f, 0.15f, 0.15f), 3, 0f, 2));
+            var helm = M("r_helmet2", b => b.Blob(T(0, 1.71f, -0.2f), HelmetR, 5, 0f, 2));
+            var vis = M("r_visor3", b => Visor(b, T(0, 1.71f, -0.2f)));
             var shoes = M("r_shoes", b =>
             {
                 b.Box(T(-0.15f, 0.42f, 0.22f), new Vector3(0.15f, 0.1f, 0.26f), Vector2.one);
@@ -468,12 +635,10 @@ namespace Kurye
         /// <summary>Motordaki sürücüyle aynı kıyafette yürüyen kurye (kask, yeşil mont, eldiven) ve elindeki paket.</summary>
         public static PersonRig Courier(Transform parent, int layer, out Transform package)
         {
-            var rig = Person(parent, Vector3.zero, 0, new System.Random(42), Mats.Hex("4e5b3a"));
-            var helmet = M("c_helmet", b =>
-            {
-                b.Blob(T(0, 1.71f, -0.01f), new Vector3(0.19f, 0.17f, 0.2f), 5, 0.03f);
-            });
-            var visor = M("c_visor", b => b.Box(T(0, 1.67f, 0.17f), new Vector3(0.26f, 0.09f, 0.05f), Vector2.one));
+            var rig = Person(parent, Vector3.zero, 0, new System.Random(42), Mats.Hex("4e5b3a"), cull: false);
+            // kask yüzü tamamen örter (burun ve çene kabuktan taşmasın diye merkezi biraz önde ve aşağıda)
+            var helmet = M("c_helmet2", b => b.Blob(T(0, 1.69f, 0.01f), HelmetR, 5, 0f, 2));
+            var visor = M("c_visor3", b => Visor(b, T(0, 1.69f, 0.01f)));
             Part("Kask", rig.upper, helmet, Mats.Lit(Mats.Hex("2f6fd6"), 0.7f, 0.1f), Vector3.zero, Quaternion.identity, layer);
             Part("Vizor", rig.upper, visor, Mats.Lit(Mats.Hex("15181c"), 0.9f), Vector3.zero, Quaternion.identity, layer);
             // saç kaskın içinde kalsın

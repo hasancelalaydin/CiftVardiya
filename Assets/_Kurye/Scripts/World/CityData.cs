@@ -5,7 +5,49 @@ namespace Kurye
 {
     public enum Zone { Carsi, Lale, Cinarli, Sanayi, Baglar, Liman, Park }
 
-    public enum PointKind { Restaurant, CustomerDoor, Depot, DropSpot, GasStation, Home }
+    public enum PointKind { Restaurant, CustomerDoor, Depot, DropSpot, GasStation, Home, Mechanic, Market }
+
+    /// <summary>Market içindeki raf: önünde durup E ile ürün seçilir.</summary>
+    public class ShelfInfo
+    {
+        public Vector3 position;   // rafın önünde durulacak nokta
+        public Vector3 facing;     // raftan dışarı (oyuncuya) bakan yön
+        public string category;
+    }
+
+    /// <summary>İçine yürüyerek girilen market: raflar, kasa, kasiyer.</summary>
+    public class MarketInfo
+    {
+        public string name;
+        public Color brand;
+        /// <summary>true: içine yürüyerek girilir (raflar, kasa). false: vitrinli dükkân, kapıdan alışveriş.</summary>
+        public bool walkIn;
+        /// <summary>Kapıdan alışverişte satılan reyonlar.</summary>
+        public readonly List<string> categories = new List<string>();
+        public Rect interior;      // xz, içerisi
+        public float floorY;
+        public Vector3 door;       // kapının dışı
+        public Vector3 cashierSpot; // kasanın önünde durulacak nokta (müşteri tarafı)
+        public Vector3 cashierPos;  // kasiyerin durduğu yer
+        public float cashierYaw;
+        public readonly List<ShelfInfo> shelves = new List<ShelfInfo>();
+    }
+
+    /// <summary>Oyuncunun evi: içine girilir; yatak, buzdolabı, bilgisayar.</summary>
+    public class HomeInfo
+    {
+        public Rect interior;
+        public float floorY;
+        public Vector3 door, bed, fridge, laptop, garageDoor;
+    }
+
+    /// <summary>Restoran önündeki sandalye (akşamları müşteri oturur).</summary>
+    public struct SeatSpot
+    {
+        public Vector3 position;
+        public float yaw;
+        public Zone zone;
+    }
 
     /// <summary>Haritada etkileşime girilebilen yer: restoran, müşteri kapısı, depo, benzinlik, ev.</summary>
     public class ServicePoint
@@ -37,6 +79,28 @@ namespace Kurye
         public readonly List<ServicePoint> dropSpots = new List<ServicePoint>();
         public ServicePoint gasStation;
         public ServicePoint home;
+        public HomeInfo homeInfo;
+        public readonly List<ServicePoint> mechanics = new List<ServicePoint>();
+        public readonly List<MarketInfo> markets = new List<MarketInfo>();
+        /// <summary>Benzinlikte pompacıların durduğu yerler (pompa adasının yanı) ve baktıkları yön.</summary>
+        public readonly List<Vector3> pumpSpots = new List<Vector3>();
+        public readonly List<float> pumpYaws = new List<float>();
+        /// <summary>Trafik ışıklı kavşaklar (düğüm numarası).</summary>
+        public readonly List<int> signalNodes = new List<int>();
+        /// <summary>Okul bölgesi (xz) ve okul bahçesi (çocuklar burada).</summary>
+        public Rect schoolZone, schoolYard;
+        public Vector3 schoolGate;
+        public readonly List<Vector3> busStops = new List<Vector3>();
+        public readonly List<float> busStopYaws = new List<float>();
+        public readonly List<SeatSpot> seats = new List<SeatSpot>();
+        /// <summary>İnşaatta gündüz çalışan işçilerin yerleri ve yönleri.</summary>
+        public readonly List<Vector3> workerSpots = new List<Vector3>();
+        public readonly List<float> workerYaws = new List<float>();
+        /// <summary>Kapı ağızlarındaki görünmez engeller: motor giremez, yürüyen kurye geçer (CourierController yoksayar).</summary>
+        public readonly List<Collider> vehicleBarriers = new List<Collider>();
+        /// <summary>Dere: z ekseninde merkez ve yarı genişlik (haritada çizilir).</summary>
+        public float creekZ, creekHalf;
+        public float creekX0, creekX1;
 
         public readonly List<Vector3> lampHeads = new List<Vector3>();
         public readonly List<Rect> footprints = new List<Rect>();   // haritada çizilecek bina tabanları (x,z)
@@ -82,99 +146,141 @@ namespace Kurye
         public Vector3 BlockCenter(int bx, int bz) => new Vector3((bx + 0.5f) * pitch, 0, (bz + 0.5f) * pitch);
     }
 
+    public enum RoadKind { Street, Avenue, Alley }
+
+    /// <summary>İki düğüm arasındaki düz yol parçası.</summary>
+    public class RoadEdge
+    {
+        public int a, b;
+        public float width;
+        public RoadKind kind;
+        public float length;
+        public Vector3 dir;     // a'dan b'ye, yatay birim vektör
+
+        /// <summary>Sivil trafik ara sokaklara girmez (motor ve polis girebilir).</summary>
+        public bool Cars => kind != RoadKind.Alley;
+        public int Other(int n) => n == a ? b : a;
+    }
+
     /// <summary>
-    /// Kavşak ızgarası. Düğümler kavşaklar, kenarlar cadde parçaları.
-    /// GPS, polis ve trafik buradan yol bulur.
+    /// Yol ağı. Temeli kavşak ızgarası (düğüm (i,j) = Id(i,j), konum (i*pitch, j*pitch)); üstüne çapraz bulvarlar
+    /// ve blok ortasından geçen ara sokaklar eklenir (ara sokak, caddeyi ortasından bölen bir T kavşağına bağlanır).
+    /// GPS, polis ve trafik buradan yol bulur. Graf, şehir üretimi bittikten sonra değişmez.
     /// </summary>
     public class RoadGraph
     {
-        public readonly int nx, nz;     // düğüm sayısı (blok + 1)
+        public readonly int nx, nz;     // ızgara düğüm sayısı (blok + 1)
         public readonly float pitch;
         public const float LaneOffset = 3.2f;
 
-        public RoadGraph(int blocksX, int blocksZ, float pitch)
+        readonly List<Vector3> nodes = new List<Vector3>();
+        readonly List<RoadEdge> edges = new List<RoadEdge>();
+        readonly List<List<int>> adj = new List<List<int>>();
+
+        public RoadGraph(int blocksX, int blocksZ, float pitch, float streetWidth = 14f)
         {
             nx = blocksX + 1;
             nz = blocksZ + 1;
             this.pitch = pitch;
+            for (int j = 0; j < nz; j++)
+            for (int i = 0; i < nx; i++)
+                AddNode(new Vector3(i * pitch, 0, j * pitch));
+            for (int j = 0; j < nz; j++)
+            for (int i = 0; i < nx; i++)
+            {
+                if (i < nx - 1) AddEdge(Id(i, j), Id(i + 1, j), streetWidth, RoadKind.Street);
+                if (j < nz - 1) AddEdge(Id(i, j), Id(i, j + 1), streetWidth, RoadKind.Street);
+            }
         }
 
-        public int Count => nx * nz;
+        public int Count => nodes.Count;
+        public int EdgeCount => edges.Count;
+        public RoadEdge Edge(int e) => edges[e];
+        public List<int> EdgesAt(int node) => adj[node];
+
         public int Id(int i, int j) => j * nx + i;
+        public bool IsGrid(int id) => id < nx * nz;
         public int I(int id) => id % nx;
         public int J(int id) => id / nx;
-        public Vector3 Pos(int id) => new Vector3(I(id) * pitch, 0, J(id) * pitch);
 
-        public void Neighbors(int id, List<int> result)
+        /// <summary>Düğüm konumu (y = arazi yüksekliği).</summary>
+        public Vector3 Pos(int id) => CityTerrain.OnGround(nodes[id]);
+
+        public int AddNode(Vector3 p)
+        {
+            p.y = 0;
+            nodes.Add(p);
+            adj.Add(new List<int>(4));
+            router = null;
+            return nodes.Count - 1;
+        }
+
+        public int AddEdge(int a, int b, float width, RoadKind kind)
+        {
+            var d = nodes[b] - nodes[a];
+            d.y = 0;
+            var e = new RoadEdge { a = a, b = b, width = width, kind = kind, length = d.magnitude, dir = d.normalized };
+            edges.Add(e);
+            adj[a].Add(edges.Count - 1);
+            adj[b].Add(edges.Count - 1);
+            router = null;
+            return edges.Count - 1;
+        }
+
+        public int FindEdge(int a, int b)
+        {
+            foreach (int e in adj[a])
+                if (edges[e].Other(a) == b) return e;
+            return -1;
+        }
+
+        /// <summary>Kenarı p noktasından ikiye böler (ara sokak bağlantısı). Aynı yerde düğüm varsa onu döndürür.</summary>
+        public int SplitEdge(int e, Vector3 p)
+        {
+            var ed = edges[e];
+            var pa = nodes[ed.a];
+            float t = Mathf.Clamp01(Vector3.Dot(p - pa, ed.dir) / ed.length);
+            var at = pa + ed.dir * (ed.length * t);
+            if (t * ed.length < 0.5f) return ed.a;
+            if ((1 - t) * ed.length < 0.5f) return ed.b;
+            int m = AddNode(at);
+            int oldB = ed.b;
+            // e: a→m olarak kısalır, yeni kenar m→b
+            ed.b = m;
+            ed.length = (at - pa).magnitude;
+            adj[oldB].Remove(e);
+            adj[m].Add(e);
+            AddEdge(m, oldB, ed.width, ed.kind);
+            return m;
+        }
+
+        /// <summary>Komşu düğümler. carsOnly: sivil trafiğin girebildiği yollar.</summary>
+        public void Neighbors(int id, List<int> result, bool carsOnly = false)
         {
             result.Clear();
-            int i = I(id), j = J(id);
-            if (i > 0) result.Add(Id(i - 1, j));
-            if (i < nx - 1) result.Add(Id(i + 1, j));
-            if (j > 0) result.Add(Id(i, j - 1));
-            if (j < nz - 1) result.Add(Id(i, j + 1));
+            foreach (int e in adj[id])
+                if (!carsOnly || edges[e].Cars) result.Add(edges[e].Other(id));
         }
 
         public int Nearest(Vector3 p)
         {
-            int i = Mathf.Clamp(Mathf.RoundToInt(p.x / pitch), 0, nx - 1);
-            int j = Mathf.Clamp(Mathf.RoundToInt(p.z / pitch), 0, nz - 1);
-            return Id(i, j);
-        }
-
-        /// <summary>Bir noktaya en yakın cadde üzerindeki nokta (yol ortası).</summary>
-        public Vector3 NearestRoadPoint(Vector3 p)
-        {
-            float maxX = (nx - 1) * pitch, maxZ = (nz - 1) * pitch;
-            float vx = Mathf.Clamp(Mathf.Round(p.x / pitch) * pitch, 0, maxX);
-            float hz = Mathf.Clamp(Mathf.Round(p.z / pitch) * pitch, 0, maxZ);
-            var onVertical = new Vector3(vx, 0, Mathf.Clamp(p.z, 0, maxZ));
-            var onHorizontal = new Vector3(Mathf.Clamp(p.x, 0, maxX), 0, hz);
-            return (onVertical - p).sqrMagnitude < (onHorizontal - p).sqrMagnitude ? onVertical : onHorizontal;
-        }
-
-        /// <summary>Izgara üzerinde A*. Eşit maliyetli yollar arasında rastgele seçim yapar ki araçlar hep aynı rotayı kullanmasın.</summary>
-        public List<int> Path(int from, int to, System.Random rnd = null)
-        {
-            var path = new List<int>();
-            if (from == to) { path.Add(from); return path; }
-            var came = new Dictionary<int, int>();
-            var g = new Dictionary<int, float> { [from] = 0 };
-            var open = new List<int> { from };
-            var nb = new List<int>(4);
-            while (open.Count > 0)
+            int best = 0;
+            float bd = float.MaxValue;
+            for (int i = 0; i < nodes.Count; i++)
             {
-                int best = 0;
-                float bestF = float.MaxValue;
-                for (int k = 0; k < open.Count; k++)
-                {
-                    float f = g[open[k]] + H(open[k], to) + (rnd != null ? (float)rnd.NextDouble() * 0.01f : 0f);
-                    if (f < bestF) { bestF = f; best = k; }
-                }
-                int cur = open[best];
-                if (cur == to) break;
-                open.RemoveAt(best);
-                Neighbors(cur, nb);
-                foreach (var n in nb)
-                {
-                    float ng = g[cur] + 1;
-                    if (!g.TryGetValue(n, out float old) || ng < old)
-                    {
-                        g[n] = ng;
-                        came[n] = cur;
-                        if (!open.Contains(n)) open.Add(n);
-                    }
-                }
+                float dx = nodes[i].x - p.x, dz = nodes[i].z - p.z;
+                float d = dx * dx + dz * dz;
+                if (d < bd) { bd = d; best = i; }
             }
-            if (!came.ContainsKey(to)) { path.Add(from); return path; }
-            int c = to;
-            while (c != from) { path.Add(c); c = came[c]; }
-            path.Add(from);
-            path.Reverse();
-            return path;
+            return best;
         }
 
-        float H(int a, int b) => Mathf.Abs(I(a) - I(b)) + Mathf.Abs(J(a) - J(b));
+        /// <summary>Bir noktaya en yakın yol üzerindeki nokta (yol ortası, arazi yüksekliğinde).</summary>
+        public Vector3 NearestRoadPoint(Vector3 p) => Router.PointOf(Router.Locate(p));
+
+        RoadRouter router;
+        /// <summary>Paylaşılan yön/dönüş maliyetli rota bulucu (GPS, polis). Graf değişirse yeniden kurulur.</summary>
+        public RoadRouter Router => router ??= new RoadRouter(this);
 
         /// <summary>a'dan b'ye giderken sağ şeridin merkez çizgisi üzerindeki nokta.</summary>
         public static Vector3 Lane(Vector3 a, Vector3 b, float t)

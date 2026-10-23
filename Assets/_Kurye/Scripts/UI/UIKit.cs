@@ -15,6 +15,11 @@ namespace Kurye
         public static readonly Color Good = Mats.Hex("2ee676");
         public static readonly Color Bad = Mats.Hex("ff4d4d");
         public static readonly Color Muted = new Color(1, 1, 1, 0.6f);
+        /// <summary>Koyu zeminde okunaklı ikincil yazı (yarı saydam değil, düz renk).</summary>
+        public static readonly Color Soft = new Color(0.78f, 0.8f, 0.85f, 1f);
+        /// <summary>Açık zeminde (beyaz kartlar) ana ve ikincil yazı renkleri.</summary>
+        public static readonly Color Ink = new Color(0.1f, 0.1f, 0.12f, 1f);
+        public static readonly Color InkSoft = new Color(0.32f, 0.33f, 0.37f, 1f);
 
         public static Canvas Canvas(string name, int order)
         {
@@ -165,6 +170,49 @@ namespace Kurye
             le.preferredHeight = h;
             le.minHeight = h;
             return le;
+        }
+
+        /// <summary>Kaydırıcı (ayarlar): arka çubuk, turuncu dolgu, yuvarlak tutamaç.</summary>
+        public static Slider Slider(Transform parent, float min, float max, float value, UnityAction<float> onChange)
+        {
+            var root = Rect(parent, "Kaydirici");
+            var s = root.gameObject.AddComponent<Slider>();
+            var bg = Image(root, "Arka", new Color(1, 1, 1, 0.16f), null, 6);
+            bg.rectTransform.anchorMin = new Vector2(0, 0.5f);
+            bg.rectTransform.anchorMax = new Vector2(1, 0.5f);
+            bg.rectTransform.sizeDelta = new Vector2(0, 12);
+            bg.raycastTarget = true;
+            var fillArea = Rect(root, "DolguAlani");
+            fillArea.anchorMin = new Vector2(0, 0.5f);
+            fillArea.anchorMax = new Vector2(1, 0.5f);
+            fillArea.sizeDelta = new Vector2(0, 12);
+            var fill = Image(fillArea, "Dolgu", Accent, null, 6);
+            fill.rectTransform.anchorMin = Vector2.zero;
+            fill.rectTransform.anchorMax = new Vector2(0, 1);
+            fill.rectTransform.sizeDelta = Vector2.zero;
+            var handleArea = Rect(root, "TutamacAlani").Fill(14, 0, 14, 0);
+            var handle = Image(handleArea, "Tutamac", Color.white, ProcTex.Circle(64));
+            handle.rectTransform.sizeDelta = new Vector2(30, 30);
+            handle.raycastTarget = true;
+            s.fillRect = fill.rectTransform;
+            s.handleRect = handle.rectTransform;
+            s.targetGraphic = handle;
+            s.direction = UnityEngine.UI.Slider.Direction.LeftToRight;
+            s.minValue = min;
+            s.maxValue = max;
+            s.value = value;
+            s.onValueChanged.AddListener(onChange);
+            return s;
+        }
+
+        /// <summary>Sola dayalı ikon (beyaz sprite, renkle boyanır).</summary>
+        public static Image Icon(Transform parent, Sprite sprite, Color color, float size, Vector2 pos, Vector2 anchor)
+        {
+            var img = Image(parent, "Ikon", color, sprite);
+            img.type = UnityEngine.UI.Image.Type.Simple;
+            img.preserveAspect = true;
+            img.rectTransform.Place(anchor, new Vector2(0.5f, 0.5f), pos, new Vector2(size, size));
+            return img;
         }
 
         public static void Clear(Transform t)

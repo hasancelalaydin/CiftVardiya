@@ -49,10 +49,64 @@ namespace Kurye
                 Fill(new Rect(c.x - inner, c.z - inner, inner * 2, inner * 2), Mats.Hex("8e9a80"));
             }
             foreach (var p in city.parkAreas) Fill(p, Mats.Hex("5fa052"));
+            if (city.schoolYard.width > 0) Fill(city.schoolYard, Mats.Hex("b9a98a"));
             foreach (var f in city.footprints) Fill(f, building);
-            // caddeler
-            for (int i = 0; i <= city.blocksX; i++) Fill(new Rect(i * city.pitch - half, -half, half * 2, maxZ + half * 2), road);
-            for (int j = 0; j <= city.blocksZ; j++) Fill(new Rect(-half, j * city.pitch - half, maxX + half * 2, half * 2), road);
+            // dere
+            Fill(Rect.MinMaxRect(city.creekX0, city.creekZ - city.creekHalf, city.creekX1, city.creekZ + city.creekHalf), Mats.Hex("3f9fd0"));
+
+            // yollar: her kenar kalın bir çizgi (çapraz bulvar, ara sokak dahil)
+            void Line(Vector3 a, Vector3 b, float width, Color32 c)
+            {
+                float hw = width / 2;
+                int x0 = Mathf.Clamp(Mathf.FloorToInt((Mathf.Min(a.x, b.x) - hw - minX) * ppm), 0, px - 1);
+                int x1 = Mathf.Clamp(Mathf.CeilToInt((Mathf.Max(a.x, b.x) + hw - minX) * ppm), 0, px - 1);
+                int y0 = Mathf.Clamp(Mathf.FloorToInt((Mathf.Min(a.z, b.z) - hw - minZ) * ppm), 0, px - 1);
+                int y1 = Mathf.Clamp(Mathf.CeilToInt((Mathf.Max(a.z, b.z) + hw - minZ) * ppm), 0, px - 1);
+                var A = new Vector2(a.x, a.z);
+                var AB = new Vector2(b.x - a.x, b.z - a.z);
+                float len2 = Mathf.Max(1e-4f, AB.sqrMagnitude);
+                for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    var P = new Vector2(minX + (x + 0.5f) / ppm, minZ + (y + 0.5f) / ppm);
+                    float t = Mathf.Clamp01(Vector2.Dot(P - A, AB) / len2);
+                    if ((P - (A + AB * t)).sqrMagnitude <= hw * hw) buf[y * px + x] = c;
+                }
+            }
+            var g = city.roads;
+            Color32 alley = Mats.Hex("8c857a");
+            for (int e = 0; e < g.EdgeCount; e++)
+            {
+                var ed = g.Edge(e);
+                if (ed.kind == RoadKind.Alley) Line(g.Pos(ed.a), g.Pos(ed.b), ed.width, alley);
+            }
+            for (int e = 0; e < g.EdgeCount; e++)
+            {
+                var ed = g.Edge(e);
+                if (ed.kind != RoadKind.Alley) Line(g.Pos(ed.a), g.Pos(ed.b), ed.width, road);
+            }
+            for (int n = 0; n < g.Count; n++)
+            {
+                if (!g.IsGrid(n)) continue;
+                var p = g.Pos(n);
+                Fill(new Rect(p.x - half, p.z - half, half * 2, half * 2), road);
+            }
+
+            // tepe gölgelendirmesi: kuzeybatıdan gelen ışık, eğime göre aydınlık/gölge
+            var inf = CityTerrain.Influence;
+            var light = new Vector3(-0.5f, 0.75f, 0.45f).normalized;
+            int ix0 = Mathf.Clamp(Mathf.FloorToInt((inf.xMin - minX) * ppm), 0, px), ix1 = Mathf.Clamp(Mathf.CeilToInt((inf.xMax - minX) * ppm), 0, px);
+            int iy0 = Mathf.Clamp(Mathf.FloorToInt((inf.yMin - minZ) * ppm), 0, px), iy1 = Mathf.Clamp(Mathf.CeilToInt((inf.yMax - minZ) * ppm), 0, px);
+            for (int y = iy0; y < iy1; y++)
+            for (int x = ix0; x < ix1; x++)
+            {
+                float wx = minX + (x + 0.5f) / ppm, wz = minZ + (y + 0.5f) / ppm;
+                var nrm = CityTerrain.Normal(wx, wz);
+                if (nrm.y > 0.9995f) continue;
+                float shade = Mathf.Clamp(Vector3.Dot(nrm, light) / Vector3.Dot(Vector3.up, light), 0.75f, 1.2f);
+                var c = (Color)buf[y * px + x];
+                buf[y * px + x] = new Color(Mathf.Clamp01(c.r * shade), Mathf.Clamp01(c.g * shade), Mathf.Clamp01(c.b * shade), 1);
+            }
 
             tex.SetPixels32(buf);
             tex.Apply(true);
@@ -90,10 +144,35 @@ namespace Kurye
             return img;
         }
 
+        /// <summary>Renkli daire üstünde beyaz simge (ev, benzinlik, tamirci...): renkleri benzeşen noktalar karışmasın.</summary>
+        public void Badge(Sprite disc, Sprite icon, Color color, float size, Vector2 pos, Quaternion rot)
+        {
+            var b = Get(disc, color, size);
+            b.rectTransform.anchoredPosition = pos;
+            b.rectTransform.localRotation = rot;
+            var i = Get(icon, Color.white, size * 0.66f);
+            i.rectTransform.anchoredPosition = pos;
+            i.rectTransform.localRotation = rot;
+        }
+
         public void End()
         {
             for (int i = used; i < items.Count; i++) items[i].gameObject.SetActive(false);
         }
+    }
+
+    /// <summary>Harita renkleri: büyük harita, mini harita ve lejant aynı paleti kullanır.</summary>
+    public static class MapColors
+    {
+        public static readonly Color Home = Mats.Hex("2f7dff");
+        public static readonly Color Restaurant = Mats.Hex("ff8a1f");
+        public static readonly Color Gas = Mats.Hex("e8402f");
+        public static readonly Color Market = Mats.Hex("a35cf0");
+        public static readonly Color Mechanic = Mats.Hex("e0a800");
+        public static readonly Color Customer = Mats.Hex("2ee676");
+        public static readonly Color Depot = Mats.Hex("5b2d91");
+        public static readonly Color ShadyDrop = Mats.Hex("ff3b5c");
+        public static readonly Color Police = Mats.Hex("6f8cff");
     }
 
     /// <summary>Sol alttaki yuvarlak, oyuncuyla dönen mini harita.</summary>
@@ -171,27 +250,41 @@ namespace Kurye
             // ikonlar
             icons.Begin();
             var counter = Quaternion.Euler(0, 0, -yaw);
+            bool Visible(Vector3 world, bool clampEdge, out Vector2 lp)
+            {
+                lp = Local(world, p, ppm);
+                if (lp.magnitude <= Size / 2 - 8) return true;
+                if (!clampEdge) return false;
+                lp = lp.normalized * (Size / 2 - 12);
+                return true;
+            }
             void Icon(Vector3 world, Color c, float size, bool clampEdge)
             {
-                var lp = Local(world, p, ppm);
-                if (lp.magnitude > Size / 2 - 8)
-                {
-                    if (!clampEdge) return;
-                    lp = lp.normalized * (Size / 2 - 10);
-                }
+                if (!Visible(world, clampEdge, out var lp)) return;
                 var img = icons.Get(dot, c, size);
                 img.rectTransform.anchoredPosition = lp;
                 img.rectTransform.localRotation = counter;
             }
-            foreach (var rest in gm.city.restaurants) Icon(rest.position, new Color(1f, 0.6f, 0.15f, 0.8f), 9, false);
-            if (gm.city.home != null) Icon(gm.city.home.position, Mats.Hex("4f8fff"), 16, true);
-            if (gm.city.gasStation != null) Icon(gm.city.gasStation.position, Mats.Hex("ff4433"), 13, false);
+            void Badge(Vector3 world, Sprite icon, Color c, float size, bool clampEdge)
+            {
+                if (Visible(world, clampEdge, out var lp)) icons.Badge(dot, icon, c, size, lp, counter);
+            }
+            foreach (var rest in gm.city.restaurants) Icon(rest.position, MapColors.Restaurant * new Color(1, 1, 1, 0.85f), 9, false);
+            foreach (var m in gm.city.markets)
+            {
+                if (m.walkIn) Badge(m.door, Icons.Basket(), MapColors.Market, 17, false);
+                else Icon(m.door, MapColors.Market, 8, false);
+            }
+            // tamirci: motor hasarlıyken kenarda da görünür
+            foreach (var mc in gm.city.mechanics) Badge(mc.position, Icons.Wrench(), MapColors.Mechanic, 18, gm.player.Health < 30f);
+            if (gm.city.home != null) Badge(gm.city.home.position, Icons.Home(), MapColors.Home, 20, true);
+            if (gm.city.gasStation != null) Badge(gm.city.gasStation.position, Icons.Fuel(), MapColors.Gas, 18, gm.profile.fuel < gm.mods.tankLiters * 0.2f);
             foreach (var car in gm.police.Cars)
-                if (car != null) Icon(car.transform.position, (Time.time * 4f) % 2 < 1 ? Mats.Hex("ff3b3b") : Mats.Hex("3b6bff"), 11, false);
+                if (car != null) Icon(car.transform.position, (Time.time * 4f) % 2 < 1 ? Mats.Hex("ff3b3b") : MapColors.Police, 11, false);
             foreach (var j in gm.jobs.active)
             {
-                var c = j.IsShady ? (j.stage == JobStage.ToPickup ? Mats.Hex("9b59ff") : Mats.Hex("ff3b5c"))
-                                  : (j.stage == JobStage.ToPickup ? Mats.Hex("ff9a1f") : Mats.Hex("2ee676"));
+                var c = j.IsShady ? (j.stage == JobStage.ToPickup ? Mats.Hex("9b59ff") : MapColors.ShadyDrop)
+                                  : (j.stage == JobStage.ToPickup ? MapColors.Restaurant : MapColors.Customer);
                 Icon(j.Target.position, c, 18, true);
             }
             icons.End();
@@ -234,27 +327,30 @@ namespace Kurye
             legend.rectTransform.Place(new Vector2(0.5f, 0.5f), new Vector2(0, 0.5f), new Vector2(Size / 2 - 120, 0), new Vector2(380, Size + 24));
             var list = UIKit.Rect(legend.transform, "Liste").Fill(24, 24, 24, 24);
             UIKit.VList(list, 12);
-            void Row(string text, Color c)
+            void Row(string text, Color c, Sprite icon = null)
             {
                 var row = UIKit.Rect(list, "Satir");
                 UIKit.Height(row, 34);
                 var d = UIKit.Image(row, "Nokta", c, ProcTex.Circle(32));
-                d.rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), Vector2.zero, new Vector2(22, 22));
+                d.rectTransform.Place(new Vector2(0, 0.5f), new Vector2(0, 0.5f), icon != null ? new Vector2(-3, 0) : Vector2.zero, icon != null ? new Vector2(28, 28) : new Vector2(22, 22));
+                if (icon != null) UIKit.Icon(d.transform, icon, Color.white, 19, Vector2.zero, new Vector2(0.5f, 0.5f));
                 var t = UIKit.Text(row, "Yazi", text, 24, Color.white);
                 t.rectTransform.Fill(36, 0, 0, 0);
             }
             var title = UIKit.Text(list, "Baslik", "HARİTA", 40, Color.white, TextAnchor.MiddleLeft, FontStyle.Bold);
             UIKit.Height(title, 56);
             Row("Sen", Color.white);
-            Row("Evin", Mats.Hex("4f8fff"));
-            Row("Restoranlar", Mats.Hex("ff9a1f"));
-            Row("Benzinlik", Mats.Hex("ff4433"));
-            Row("Müşteri / Teslim", Mats.Hex("2ee676"));
-            Row("Gece: Depo", Mats.Hex("9b59ff"));
-            Row("Gece: Teslim", Mats.Hex("ff3b5c"));
-            Row("Polis", Mats.Hex("3b6bff"));
-            var hint = UIKit.Text(list, "Ipucu", "\nMahalleler:\nÇarşı (merkez)  ·  Lale (güneybatı)\nSanayi (kuzeybatı)  ·  Bağlar (kuzeydoğu)\nLiman (güneydoğu)  ·  Çınarlı\n\n[M] veya [ESC] ile kapat", 20, UIKit.Muted);
-            UIKit.Height(hint, 240);
+            Row("Evin", MapColors.Home, Icons.Home());
+            Row("Restoranlar", MapColors.Restaurant, Icons.Food());
+            Row("Benzinlik", MapColors.Gas, Icons.Fuel());
+            Row("Market (içine girilen)", MapColors.Market, Icons.Basket());
+            Row("Motor tamircisi", MapColors.Mechanic, Icons.Wrench());
+            Row("Müşteri / Teslim", MapColors.Customer);
+            Row("Gece: Depo", MapColors.Depot, Icons.Ghost());
+            Row("Gece: Teslim", MapColors.ShadyDrop);
+            Row("Polis", MapColors.Police);
+            var hint = UIKit.Text(list, "Ipucu", "Mahalleler: Çarşı (merkez), Lale (güneybatı), Sanayi (kuzeybatı), Bağlar tepesi (kuzeydoğu), Liman (güneydoğu), Çınarlı.\nDere güneyden geçer; köprülerden karşıya geç.\n\n[M] veya [ESC] ile kapat", 19, UIKit.Soft);
+            UIKit.Height(hint, 190);
             root.gameObject.SetActive(false);
         }
 
@@ -283,14 +379,21 @@ namespace Kurye
 
             icons.Begin();
             void Icon(Vector3 w, Color c, float s) { var i = icons.Get(dot, c, s); i.rectTransform.anchoredPosition = ToPx(w); }
-            foreach (var r in gm.city.restaurants) Icon(r.position, Mats.Hex("ff9a1f"), 11);
+            void Badge(Vector3 w, Sprite icon, Color c, float s) => icons.Badge(dot, icon, c, s, ToPx(w), Quaternion.identity);
+            foreach (var r in gm.city.restaurants) Badge(r.position, Icons.Food(), MapColors.Restaurant, 19);
+            foreach (var m in gm.city.markets)
+            {
+                if (m.walkIn) Badge(m.door, Icons.Basket(), MapColors.Market, 22);
+                else Icon(m.door, MapColors.Market, 9);
+            }
+            foreach (var mc in gm.city.mechanics) Badge(mc.position, Icons.Wrench(), MapColors.Mechanic, 24);
             if (gm.time.CurrentShift == Shift.Night && gm.profile.shadyUnlocked)
-                foreach (var d in gm.city.depots) Icon(d.position, Mats.Hex("9b59ff"), 11);
-            if (gm.city.gasStation != null) Icon(gm.city.gasStation.position, Mats.Hex("ff4433"), 16);
-            if (gm.city.home != null) Icon(gm.city.home.position, Mats.Hex("4f8fff"), 20);
-            foreach (var car in gm.police.Cars) if (car != null) Icon(car.transform.position, Mats.Hex("3b6bff"), 10);
+                foreach (var d in gm.city.depots) Badge(d.position, Icons.Ghost(), MapColors.Depot, 18);
+            if (gm.city.gasStation != null) Badge(gm.city.gasStation.position, Icons.Fuel(), MapColors.Gas, 24);
+            if (gm.city.home != null) Badge(gm.city.home.position, Icons.Home(), MapColors.Home, 28);
+            foreach (var car in gm.police.Cars) if (car != null) Icon(car.transform.position, MapColors.Police, 10);
             foreach (var j in gm.jobs.active)
-                Icon(j.Target.position, j.IsShady ? (j.stage == JobStage.ToPickup ? Mats.Hex("9b59ff") : Mats.Hex("ff3b5c")) : (j.stage == JobStage.ToPickup ? Mats.Hex("ff9a1f") : Mats.Hex("2ee676")), 22);
+                Badge(j.Target.position, Icons.Pin(), j.IsShady ? (j.stage == JobStage.ToPickup ? Mats.Hex("9b59ff") : MapColors.ShadyDrop) : (j.stage == JobStage.ToPickup ? MapColors.Restaurant : MapColors.Customer), 30);
             var me = icons.Get(arrow, Color.white, 26);
             me.rectTransform.anchoredPosition = ToPx(gm.PlayerPos);
             me.rectTransform.localRotation = Quaternion.Euler(0, 0, -gm.PlayerTransform.eulerAngles.y);

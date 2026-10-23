@@ -21,6 +21,41 @@ namespace Kurye
         public float hour = 7.5f;
         public float fuel = 4f;
 
+        /// <summary>Motorun sağlamlığı (0-100). Kazalarda düşer; 0'da motor çalışmaz, %10 altında zor çalışır ve stop eder.</summary>
+        public float scooterHealth = 100f;
+        /// <summary>Tokluk (100 = tok). Zamanla düşer; marketten alınanlar yenerek dolar.</summary>
+        public float hunger = 85f;
+        /// <summary>Enerji / uyku (100 = dinç). Uyanıkken düşer, uyuyunca dolar.</summary>
+        public float energy = 90f;
+        public int faints;
+        /// <summary>Çantadaki yiyecek/içecekler (ürün kimliği + adet).</summary>
+        public List<InventoryItem> inventory = new List<InventoryItem>();
+
+        public int CountOf(string id)
+        {
+            foreach (var it in inventory) if (it.id == id) return it.count;
+            return 0;
+        }
+
+        public void AddItem(string id, int n = 1)
+        {
+            foreach (var it in inventory)
+                if (it.id == id) { it.count += n; return; }
+            inventory.Add(new InventoryItem { id = id, count = n });
+        }
+
+        public bool TakeItem(string id)
+        {
+            for (int i = 0; i < inventory.Count; i++)
+            {
+                if (inventory[i].id != id) continue;
+                inventory[i].count--;
+                if (inventory[i].count <= 0) inventory.RemoveAt(i);
+                return true;
+            }
+            return false;
+        }
+
         public int deliveriesFood, deliveriesShady, failedJobs, busts;
         public int earnedFood, earnedShady, earnedToday;
         public bool shadyUnlocked;
@@ -44,6 +79,13 @@ namespace Kurye
             }
             return upgrades[index];
         }
+    }
+
+    [Serializable]
+    public class InventoryItem
+    {
+        public string id;
+        public int count;
     }
 
     /// <summary>Beceri ve yükseltmelerden hesaplanan çarpanlar. Profil değişince yeniden hesaplanır.</summary>

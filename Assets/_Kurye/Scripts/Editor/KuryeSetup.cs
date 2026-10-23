@@ -147,13 +147,13 @@ namespace Kurye.EditorTools
             if (Build()) EditorUtility.RevealInFinder(BuildPath);
         }
 
-        static bool Build()
+        static bool Build(string path = BuildPath)
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(BuildPath));
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
                 scenes = new[] { ScenePath },
-                locationPathName = BuildPath,
+                locationPathName = path,
                 target = BuildTarget.StandaloneWindows64,
                 options = BuildOptions.None
             });
@@ -180,6 +180,13 @@ namespace Kurye.EditorTools
         {
             Setup(false);
             EditorApplication.Exit(Build() ? 0 : 1);
+        }
+
+        /// <summary>Test build'i ayrı klasöre (oyuncunun açık oyunu kilitliyse bile derlenir).</summary>
+        public static void BatchBuildTest()
+        {
+            Setup(false);
+            EditorApplication.Exit(Build("Builds/Test/CiftVardiya.exe") ? 0 : 1);
         }
     }
 }

@@ -78,7 +78,7 @@ namespace Kurye
             if (!uiBlocking && !walking && GameInput.CameraTogglePressed) SetFirstPerson(!firstPerson);
             if (!uiBlocking && GameInput.RightMouseHeld)
             {
-                var d = GameInput.MouseDelta;
+                var d = GameInput.MouseDelta * GameSettings.MouseSensitivity;
                 yawOffset = Mathf.Clamp(yawOffset + d.x * 3f, firstPerson ? -110f : -180f, firstPerson ? 110f : 180f);
                 pitchOffset = Mathf.Clamp(pitchOffset - d.y * 3f, -50f, 60f);
             }
@@ -107,7 +107,7 @@ namespace Kurye
                 var anchor = target.parts.fpAnchor;
                 float bob = Mathf.Sin(Time.time * 9f) * 0.012f * speedK;
                 transform.position = anchor.position + Vector3.up * bob + shakeOffset * 0.3f;
-                transform.rotation = Quaternion.Euler(8f + pitchOffset, target.transform.eulerAngles.y + yawOffset, target.parts.model.localEulerAngles.z * 0.5f);
+                transform.rotation = Quaternion.Euler(8f + pitchOffset, target.transform.eulerAngles.y + yawOffset, Mathf.DeltaAngle(0f, target.parts.model.localEulerAngles.z) * 0.5f); // 355° → -5°, yoksa kamera ters döner
                 initialized = false;
                 return;
             }
@@ -121,11 +121,11 @@ namespace Kurye
                 initialized = true;
             }
             smoothPos = Vector3.Lerp(smoothPos, desired, 1f - Mathf.Exp(-dt * 9f));
-            // duvar arkasına girmesin
+            // duvar ve araç (arkada duran polis vb.) içine girmesin
             var dir = smoothPos - pivot;
             float len = dir.magnitude;
             var finalPos = smoothPos;
-            if (len > 0.01f && Physics.SphereCast(pivot, 0.3f, dir / len, out var hit, len, 1 << Layers.Default, QueryTriggerInteraction.Ignore))
+            if (len > 0.01f && Physics.SphereCast(pivot, 0.3f, dir / len, out var hit, len, (1 << Layers.Default) | (1 << Layers.Vehicle), QueryTriggerInteraction.Ignore))
                 finalPos = pivot + dir / len * Mathf.Max(0.8f, hit.distance - 0.1f);
             if (finalPos.y < 0.4f) finalPos.y = 0.4f;
 

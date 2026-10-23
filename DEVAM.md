@@ -1,7 +1,8 @@
 # Laptopta devam etmek için
 1. **Unity Hub** kur (unity.com/download), Unity hesabınla giriş yap, ücretsiz Personal lisansı al.
 2. Hub → Installs → **Unity 6000.3.26f1** (6.3 LTS) kur. Sürüm aynı olmalı.
-3. Projeyi indir: `git clone https://github.com/hasancelalaydin/KuryeOyunu.git`
+3. Projeyi indir: `git clone https://github.com/hasancelalaydin/KuryeOyunu.git`, sonra klasörde
+   `git checkout fix/remove-iap-package` (son çalışma bu dalda; main'e henüz birleştirilmedi).
 4. Hub → Add → *Add project from disk* → klonlanan klasör. İlk açılış paketleri indirir (birkaç dakika).
 5. `Assets/_Kurye/Scenes/Main.unity` açılır → **Play**.
 6. Claude ile devam: oturumu bu klasörde aç, "DEVAM.md'den devam et" de.
@@ -11,7 +12,40 @@
    - Hub Microsoft Store sürümüyse ve editör "No valid Unity Editor license" derse: lisans dosyasını
      `%LOCALAPPDATA%\Packages\UnityTechnologies.UnityHub_*\LocalCache\Local\Unity\licenses` → `%LOCALAPPDATA%\Unity\licenses` kopyala.
 
-# Kaldığımız yer (19.10.2026 öğlen, kullanıcı ara verdi)
+# Kaldığımız yer (23.10.2026) — dal: fix/remove-iap-package (GitHub'a gönderildi)
+
+## Sıradaki adımlar
+1. Son iki değişiklik TEST EDİLMEDİ (sadece derleme kontrolü temiz): kask vizörü düz kenarlı banda çevrildi
+   (`MeshBuilder.EllipsoidBand`, `Builders.Visor`), tepe yüksekliği 6 → 9 m (`CityTerrain.peak`).
+   `Tools\autotest.ps1` çalıştır; `05b_kurye_kask_on`, `20b_surucu_kask`, `08_tepe_motor`, `09b_tepe_yokus` görüntülerine
+   ve rapordaki "Yokuş" satırına bak (arazi farkı ~0 olmalı, binaların kaidesi/yollar düzgün mü).
+2. Oynanacak exe'yi yeniden derle (`KuryeSetup.BatchBuild`); `Builds/` git'te yok, her bilgisayarda derlenir.
+3. Kare hızı: önceden ~140 FPS, şimdi durağan ~97 / sürüş ~77 / gece ~81. LODGroup belirgin fark yaratmadı; profil çıkar
+   (gölge mesafesi, ışık sayısı, kişi/araç parça sayısı).
+4. Kullanıcı isterse dalı main'e birleştir.
+
+## Yapılanlar (13 maddelik istek)
+- Ana menü yeniden tasarlandı (logo, kayıt kartı, simgeli butonlar, ayarlar, "Nasıl oynanır").
+- Telefon: Paketçi açık tema (koyu yazı), uygulamalarda simgeler (`Rendering/Icons.cs`), Çanta uygulaması.
+- Harita: tepe (`World/CityTerrain.cs`, kuzeydoğu Bağlar), iki çapraz bulvar (doğu + kuzeybatı sanayi), ara sokaklar,
+  dere ve köprüler, okul bölgesi (kasis, "OKUL" yazısı, öğrenciler), inşaat alanı (vinç), trafik ışıkları, yaya geçitleri,
+  rögar kapakları, duraklar, park etmiş araçlar, 40 araçlık trafik (otobüs/kamyon/taksi).
+- Yol bulma yeniden yazıldı (`World/RoadRouter.cs`): kenar-yön durumlu A*, dönüş maliyeti, Floyd–Warshall sezgisi.
+- Dükkânlar: masa/sandalye/şemsiye, vitrin içi, tamirci, içine girilen 4 market (raf, sepet, kasa, kasiyer).
+- Nitro bırakınca hız yavaşça düşer; yürürken hız paneli gizli; motor sağlamlığı (%0 çalışmaz, <%10 uzun marş ve stop, itme, tamirci).
+- Benzinlikte pompacılar, akşamları daha kalabalık sokak ve restoran masaları.
+- Açlık / enerji (uyku) barları, bayılma, ev (yatak, buzdolabı, bilgisayar/garaj).
+- Kafa hatası: ikosfer üçgenleri ters sarılıydı (tüm küreler içi dışına görünüyordu) → `MeshBuilder.Icosphere` düzeltildi,
+  kafa pürüzsüz (detail 2), göz/kaş/ağız yüze oturuyor, kasklarda vizör bandı.
+- Performans: kişilerde LODGroup (~110 m sonra çizilmez), küçük parçalar gölge düşürmez.
+
+## Test
+- `powershell -File Tools\autotest.ps1 -Out <klasör>`: derleme kontrolü + test build (`Builds/Test`) + otomatik test (ekran görüntüleri + rapor.txt).
+- Oynanacak build: `Unity.exe -batchmode -quit -projectPath <proje> -executeMethod Kurye.EditorTools.KuryeSetup.BatchBuild` → `Builds/Windows/CiftVardiya.exe`.
+- Commit ederken yeni .cs dosyalarının .meta dosyalarını da ekle. `Assets/Resources/BillingMode.json` eski IAP paketinin
+  artığıdır; git'e eklenmedi, silinebilir.
+
+# Önceki not (19.10.2026 öğlen, kullanıcı ara verdi)
 
 ## En son (kodlandı, derleme kontrolü temiz, BUILD/TEST YAPILMADI)
 - Motordan inme/binme (F), yürüyen kurye (`Player/Courier.cs`), paket elde → sepeti aç (E) → koy/al,

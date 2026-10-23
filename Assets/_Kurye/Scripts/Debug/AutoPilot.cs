@@ -2,14 +2,15 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using UnityEngine;
 
 namespace Kurye
 {
     /// <summary>
-    /// Otomatik test: oyunu kendi oynar (sipariş al-teslim et, sürüş, gece, polis, menüler),
-    /// ekran görüntüsü ve rapor yazar, sonra kapanır.
+    /// Otomatik test: oyunu kendi oynar (sipariş al-teslim et, sürüş, GPS takibi, gece, polis, market, ev, tamir),
+    /// şehrin yeni bölgelerinden ve arayüzden ekran görüntüsü alır, rapor yazar, sonra kapanır.
     /// Başlatma: build'de "-kuryeTest [-kuryeOut klasör]", editörde Kurye > Otomatik Test.
     /// </summary>
     public class AutoPilot : MonoBehaviour
@@ -76,9 +77,26 @@ namespace Kurye
             Log("Ekran görüntüsü: " + name);
         }
 
+        /// <summary>Kamerayı elle konumlandırıp çek (kamera takibi geçici kapalı).</summary>
+        IEnumerator CamShot(string name, Vector3 pos, Vector3 lookAt, float wait = 0.8f, float fov = 60f)
+        {
+            gm.camRig.menuMode = true;
+            var t = gm.camRig.transform;
+            t.position = pos;
+            t.rotation = Quaternion.LookRotation(lookAt - pos);
+            gm.camRig.cam.fieldOfView = fov;
+            yield return Wait(wait);
+            t.position = pos;
+            t.rotation = Quaternion.LookRotation(lookAt - pos);
+            yield return Shot(name);
+            gm.camRig.menuMode = false;
+        }
+
         static IEnumerator Wait(float s) { yield return new WaitForSecondsRealtime(s); }
 
         static float Yaw(Vector3 dir) => Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
+
+        static Vector3 G(float x, float z, float lift = 0f) => new Vector3(x, CityTerrain.Height(x, z) + lift, z);
 
         void PlaceNear(ServicePoint p, float back)
         {
@@ -87,78 +105,84 @@ namespace Kurye
             gm.player.Teleport(pos, yaw);
         }
 
+        void CloseOverlay(string name)
+        {
+            var go = GameObject.Find("Menuler/" + name);
+            if (go != null) Destroy(go);
+        }
+
+        void Call(object target, string method)
+        {
+            var mi = target.GetType().GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            mi?.Invoke(target, null);
+        }
+
         IEnumerator Run()
         {
             Log($"Başladı. Çözünürlük {Screen.width}x{Screen.height}, saat {DayNightCycle.Clock(gm.profile.hour)}");
-            Log($"Şehir: {gm.city.restaurants.Count} restoran, {gm.city.customerDoors.Count} kapı, {gm.city.depots.Count} depo, {gm.city.dropSpots.Count} teslim noktası, {gm.city.lampHeads.Count} lamba");
-            yield return Wait(3f);
-            yield return Shot("01_baslangic");
+            var city = gm.city;
+            var g = city.roads;
+            Log($"Şehir: {city.restaurants.Count} restoran, {city.customerDoors.Count} kapı, {city.depots.Count} depo, {city.dropSpots.Count} teslim noktası, {city.lampHeads.Count} lamba");
+            Log($"Yol ağı: {g.Count} düğüm, {g.EdgeCount} kenar; trafik ışıklı kavşak {city.signalNodes.Count}, market {city.markets.Count} (içine girilen {city.markets.FindAll(m => m.walkIn).Count}), tamirci {city.mechanics.Count}, durak {city.busStops.Count}, restoran sandalyesi {city.seats.Count}, ev içi {(city.homeInfo != null ? "var" : "YOK")}");
 
-            // FPS (3. şahıs, durağan)
+            // --- ana menü
+            gm.menu.ShowMainMenu(true, null);
+            yield return Wait(1.5f);
+            yield return Shot("00_ana_menu");
+            gm.menu.StartFromMenu();
+            yield return Wait(2f);
+            yield return Shot("01_baslangic");
             yield return MeasureFps("durağan");
 
             // --- telefon
             gm.jobs.TryGenerate();
             gm.jobs.TryGenerate();
-            gm.phone.Open(PhoneUI.Screen.Paketci);
-            yield return Wait(1.2f);
-            yield return Shot("02_telefon_paketci");
+            gm.phone.Open(PhoneUI.Screen.Home);
+            yield return Wait(1.0f);
+            yield return Shot("02_telefon_ana");
+            gm.phone.Show(PhoneUI.Screen.Paketci);
+            yield return Wait(1.0f);
+            yield return Shot("03_telefon_paketci");
             gm.phone.Close();
 
-            // --- yemek siparişi
+            // --- yemek siparişi (eski akış)
             var food = gm.jobs.offers.Find(o => !o.IsShady);
             if (food != null && gm.jobs.Accept(food))
             {
                 Log($"Sipariş kabul: {food.pickup.name} -> {food.client} ({food.dropoff.Address}), ücret {food.pay}, süre {food.timeLimit:0}s");
+                gm.phone.Open(PhoneUI.Screen.Paketci);
+                yield return Wait(0.8f);
+                yield return Shot("04_telefon_aktif_is");
+                gm.phone.Close();
                 PlaceNear(food.pickup, 6.5f);
                 yield return Wait(0.6f);
-                Log($"Motordayken ipucu: {gm.interact.Hint ?? "(yok)"}");
-
-                // motordan in, restorana yürü
                 bool down = gm.courier.TryDismount();
                 yield return Wait(0.8f);
                 var av = gm.courier.avatar;
-                var start = av.transform.position;
-                GameInput.Override = true;
-                GameInput.OverrideThrottle = 1f;
-                yield return Wait(1.2f);
-                GameInput.OverrideThrottle = 0f;
-                GameInput.Override = false;
-                Log($"Motordan indi: {down}, yaya {gm.OnFoot}, 1.2 sn yürüyüş {Vector3.Distance(start, av.transform.position):0.0} m");
                 av.Teleport(food.pickup.position + food.pickup.facing * 1.4f, Yaw(-food.pickup.facing));
                 yield return Wait(0.8f);
-                Log("Restoranda istem: " + (gm.interact.Prompt ?? "(yok)"));
-                yield return Shot("03_restoran_yaya");
+                Log($"Motordan indi: {down}, restoranda istem: " + (gm.interact.Prompt ?? "(yok)"));
+                yield return Shot("05_restoran_yaya");
+                {
+                    // yürüyen kuryenin kaskı: önden ve arkadan yakın (kafa/kask modeli içten dışa görünmemeli)
+                    var at = av.transform;
+                    var hp = at.position + Vector3.up * 1.62f;
+                    yield return CamShot("05b_kurye_kask_on", hp + at.forward * 1.3f + Vector3.up * 0.1f, hp, 0.35f, 40f);
+                    yield return CamShot("05c_kurye_kask_arka", hp - at.forward * 1.3f + Vector3.up * 0.25f, hp, 0.3f, 40f);
+                }
                 gm.jobs.Pickup(food);
-                yield return Wait(0.5f);
-                Log($"Paket elde: {food.carry}, binmeye çalış: {gm.courier.TryMount()} (binmemeli)");
-
-                // motorun sepetine koy
                 av.Teleport(gm.courier.BoxStandPoint, gm.player.transform.eulerAngles.y);
-                yield return Wait(0.5f);
-                Log("Sepette istem: " + (gm.interact.Prompt ?? "(yok)"));
                 gm.courier.SetBoxOpen(true);
-                yield return Wait(0.7f);
-                Log("Sepet açıkken istem: " + (gm.interact.Prompt ?? "(yok)"));
-                yield return Shot("04_sepet_acik");
+                yield return Wait(0.5f);
                 gm.jobs.PutInBox(food);
-                yield return Wait(0.3f);
                 bool up = gm.courier.TryMount();
-                yield return Wait(0.3f);
-                Log($"Paket sepette: {food.carry}, bindi: {up}, motor çalışıyor: {gm.player.EngineOn}, ipucu: {gm.interact.Hint}");
-
-                // marş
-                capture.Begin();
-                yield return Wait(0.4f);
                 gm.player.PressStarter();
-                yield return Wait(0.3f);
-                Log($"Marş: basılıyor {gm.player.Cranking}");
-                yield return Wait(1.0f);
-                Log($"Marş sonrası motor çalışıyor: {gm.player.EngineOn}");
-                yield return Wait(1.0f);
-                capture.End(Path.Combine(outDir, "ses_mars.wav"));
+                yield return Wait(1.2f);
+                Log($"Paket sepette: {food.carry}, bindi: {up}, motor çalışıyor: {gm.player.EngineOn}");
 
-                // müşteride: in, sepetten al, teslim et
+                // GPS'i izleyerek müşteriye sür (rota kararlılığı ölçümü)
+                yield return FollowGps(food, 40f);
+
                 PlaceNear(food.dropoff, 6.5f);
                 yield return Wait(0.5f);
                 gm.courier.TryDismount();
@@ -167,83 +191,271 @@ namespace Kurye
                 yield return Wait(0.4f);
                 gm.jobs.TakeFromBox(food);
                 av.Teleport(food.dropoff.position + food.dropoff.facing * 1.4f, Yaw(-food.dropoff.facing));
-                yield return Wait(1.5f);
-                Log("Müşteride istem: " + (gm.interact.Prompt ?? "(yok)"));
-                yield return Shot("05_musteri_teslim");
+                yield return Wait(1.2f);
+                yield return Shot("06_musteri_yaya_hud");
                 int before = gm.profile.money;
                 gm.jobs.Deliver(food);
-                Log($"Teslim: para {before} -> {gm.profile.money}, itibar {gm.profile.reputation:0}, xp {gm.profile.xp}");
+                Log($"Teslim: para {before} -> {gm.profile.money}, hız paneli yürürken görünür: {GameObject.Find("HUD/Hiz")?.activeSelf}");
                 av.Teleport(gm.courier.BoxStandPoint, gm.player.transform.eulerAngles.y);
                 gm.courier.TryMount();
             }
             else Log("HATA: yemek teklifi yok veya kabul edilemedi");
             gm.player.StartEngineInstant();
 
-            // --- sürüş
-            var g = gm.city.roads;
-            var a = g.Pos(g.Id(2, 4));
-            var b = g.Pos(g.Id(3, 4));
-            gm.player.Teleport(RoadGraph.Lane(a, b, 0.15f) + Vector3.up * 0.3f, 90f);
+            // --- sürüş + nitro yavaşlaması
+            var a0 = g.Pos(g.Id(2, 4));
+            var b0 = g.Pos(g.Id(3, 4));
+            gm.player.Teleport(RoadGraph.Lane(a0, b0, 0.1f) + Vector3.up * 0.3f, 90f);
             yield return Wait(0.5f);
-            capture.Begin();
-            yield return Wait(1f); // rölanti
             GameInput.Override = true;
             GameInput.OverrideThrottle = 1f;
-            yield return Wait(4f);
-            Log($"4 sn gaz sonrası hız: {gm.player.SpeedKmh:0} km/h (azami {gm.player.MaxSpeedKmh:0})");
+            yield return Wait(3.5f);
+            Log($"Gaz: {gm.player.SpeedKmh:0} km/h (azami {gm.player.MaxSpeedKmh:0})");
             GameInput.OverrideBoost = true;
-            yield return Wait(1.5f);
-            Log($"Boost ile hız: {gm.player.SpeedKmh:0} km/h");
+            yield return Wait(1.6f);
+            float boosted = gm.player.SpeedKmh;
             GameInput.OverrideBoost = false;
-            yield return Shot("06_surus");
-            yield return MeasureFps("sürüş");
-            GameInput.OverrideSteer = 1f;
-            yield return Wait(1.2f);
-            GameInput.OverrideSteer = 0f;
+            yield return Wait(1.5f);
+            float after15 = gm.player.SpeedKmh;
+            yield return Wait(2.5f);
+            Log($"Nitro: {boosted:0} km/h; bıraktıktan 1.5 sn sonra {after15:0}, 4 sn sonra {gm.player.SpeedKmh:0} km/h (yavaş yavaş inmeli)");
+            yield return Shot("07_surus");
             GameInput.OverrideThrottle = 0f;
             GameInput.OverrideBrake = true;
             yield return Wait(1.5f);
             GameInput.OverrideBrake = false;
-            Log($"Frenden sonra hız: {gm.player.SpeedKmh:0} km/h");
-            // gaz aç-kapa (kullanıcının şikayet ettiği durum)
-            for (int i = 0; i < 4; i++)
-            {
-                GameInput.OverrideThrottle = 1f;
-                yield return Wait(0.7f);
-                GameInput.OverrideThrottle = 0f;
-                yield return Wait(0.5f);
-            }
-            GameInput.OverrideBrake = true;
-            yield return Wait(1f);
-            GameInput.OverrideBrake = false;
             GameInput.Override = false;
-            capture.End(Path.Combine(outDir, "ses_surus.wav"));
+            yield return MeasureFps("sürüş");
 
-            // arayüz sesleri
-            capture.Begin();
-            AudioSynth.PlayUI(AudioSynth.Ding(), 0.35f, 0f);
-            yield return Wait(0.8f);
-            AudioSynth.PlayUI(AudioSynth.Cash(), 0.4f, 0f);
-            yield return Wait(1f);
-            AudioSynth.PlayUI(AudioSynth.Alert(), 0.4f, 0f);
-            yield return Wait(0.8f);
-            AudioSynth.PlayUI(AudioSynth.Horn(), 0.45f, 0f);
-            yield return Wait(0.8f);
-            AudioSynth.PlayUI(AudioSynth.Crash(), 0.5f, 0f);
-            yield return Wait(0.8f);
-            capture.End(Path.Combine(outDir, "ses_arayuz.wav"));
-            gm.camRig.SetFirstPerson(true);
-            yield return Wait(1f);
-            yield return Shot("07_birinci_sahis");
-            gm.camRig.SetFirstPerson(false);
+            // --- tepe: Bağlar yokuşu
+            {
+                float x = 7 * g.pitch + RoadGraph.LaneOffset;
+                float z0 = 6 * g.pitch + 12f;
+                gm.player.Teleport(G(x, z0, 0.4f), 0f);
+                yield return Wait(0.5f);
+                float y0 = gm.player.transform.position.y;
+                GameInput.Override = true;
+                GameInput.OverrideThrottle = 1f;
+                yield return Wait(4.5f);
+                var tp = gm.player.transform.position;
+                Log($"Yokuş: {tp.z - z0:0} m ilerledi, {tp.y - y0:0.0} m tırmandı, hız {gm.player.SpeedKmh:0} km/h, arazi farkı {tp.y - CityTerrain.Height(tp):0.00}");
+                GameInput.OverrideThrottle = 0f;
+                GameInput.OverrideBrake = true;
+                yield return Wait(0.8f);
+                yield return Shot("08_tepe_motor");
+                GameInput.OverrideBrake = false;
+                GameInput.Override = false;
+                yield return CamShot("09_tepe_genel", G(5.5f * g.pitch, 5.2f * g.pitch, 32f), G(7.6f * g.pitch, 8.2f * g.pitch, 2f));
+                // tepeye tırmanan cadde, yol seviyesinden
+                yield return CamShot("09b_tepe_yokus", G(7 * g.pitch + 3f, 5.6f * g.pitch, 2.4f), G(7 * g.pitch, 8.8f * g.pitch, 1.5f));
+            }
+
+            // --- şehir manzaraları
+            var dn = g.Pos(g.Id(7, 4));
+            yield return CamShot("10_capraz_bulvar", dn + new Vector3(-24, 14, -28), dn + new Vector3(30, 0, 30));
+            var dn2 = g.Pos(g.Id(2, 7));
+            yield return CamShot("10b_capraz_bulvar_kb", dn2 + new Vector3(24, 14, -28), dn2 + new Vector3(-30, 0, 30));
+            float ax = 3.5f * g.pitch, az = 4 * g.pitch;
+            yield return CamShot("11_ara_sokak", new Vector3(ax + 1, 2.0f, az + 2), new Vector3(ax, 2.2f, az + 40));
+            float bxp = 3 * g.pitch;
+            // kamera dere yatağının üstünde (bina yok), köprüye bakar
+            yield return CamShot("12_dere_kopru", new Vector3(bxp + 16, 4.5f, city.creekZ - 2.5f), new Vector3(bxp, 0.2f, city.creekZ));
+            var sc = city.BlockCenter(4, 1);
+            yield return CamShot("13_okul", sc + new Vector3(-8, 7, -44), sc + new Vector3(0, 2, 0));
+            var cc = city.BlockCenter(1, 5);
+            yield return CamShot("14_insaat", cc + new Vector3(44, 9, -40), cc + new Vector3(0, 8, 0));
+            if (city.signalNodes.Count > 0)
+            {
+                var sn = g.Pos(city.signalNodes[0]);
+                yield return CamShot("15_trafik_isigi", sn + new Vector3(-6, 3.2f, -22), sn + new Vector3(4, 3, 0));
+            }
+            if (city.restaurants.Count > 0)
+            {
+                var r0 = city.restaurants[0];
+                yield return CamShot("16_dukkanlar", r0.position + r0.facing * 9f + Vector3.up * 2.2f + Vector3.Cross(Vector3.up, r0.facing) * 4f, r0.position + Vector3.up * 2f);
+            }
+
+            // --- yakın plan kafalar (görsel hata kontrolü)
+            {
+                Pedestrian best = null;
+                float bd = float.MaxValue;
+                foreach (var p in FindObjectsByType<Pedestrian>(FindObjectsSortMode.None))
+                {
+                    if (!p.gameObject.activeInHierarchy) continue;
+                    float d = (p.transform.position - gm.PlayerPos).sqrMagnitude;
+                    if (d < bd) { bd = d; best = p; }
+                }
+                if (best != null)
+                {
+                    best.enabled = false;
+                    var ht = best.transform;
+                    var head = ht.position + Vector3.up * 1.62f;
+                    yield return CamShot("17_kafa_yakin_on", head + ht.forward * 1.1f + Vector3.up * 0.05f, head, 0.4f, 40f);
+                    yield return CamShot("18_kafa_yakin_yan", head + ht.right * 1.0f + ht.forward * 0.4f + Vector3.up * 0.2f, head, 0.3f, 40f);
+                    yield return CamShot("19_kafa_yakin_arka", head - ht.forward * 1.0f + Vector3.up * 0.35f, head, 0.3f, 40f);
+                    best.enabled = true;
+                }
+            }
+
+            // --- benzinlik ve pompacı
+            if (city.gasStation != null)
+            {
+                gm.profile.fuel = 1f;
+                PlaceNear(city.gasStation, 1.5f);
+                yield return Wait(0.8f);
+                Log("Benzinlik istemi: " + (gm.interact.Prompt ?? "(yok)"));
+                Call(gm.interact, "Refuel");
+                yield return Wait(1.2f);
+                Log($"Depo: {gm.profile.fuel:0.0} L");
+                var gp = city.gasStation.position;
+                yield return CamShot("20_benzinlik_pompaci", gp + new Vector3(-7, 2.4f, -9), gp + new Vector3(2, 1.2f, 2));
+                var st = gm.player.transform;
+                var rh = st.position + Vector3.up * 1.6f;
+                yield return CamShot("20b_surucu_kask", rh + st.forward * 1.6f + st.right * 0.5f + Vector3.up * 0.15f, rh, 0.35f, 40f);
+            }
+
+            // --- market: raf, sepet, kasa, çanta
+            var mk = city.markets.Find(m => m.walkIn);
+            if (mk != null)
+            {
+                gm.profile.money = Mathf.Max(gm.profile.money, 300);
+                gm.profile.hunger = 20f;
+                gm.player.Teleport(mk.door + (mk.door - mk.cashierSpot).normalized * 4f + Vector3.up * 0.3f, 0);
+                yield return Wait(0.5f);
+                gm.courier.TryDismount();
+                yield return Wait(0.5f);
+                var av = gm.courier.avatar;
+                av.Teleport(mk.door, 0);
+                yield return Wait(0.6f);
+                var sh = mk.shelves[0];
+                av.Teleport(sh.position, Yaw(-sh.facing));
+                yield return Wait(1.0f);
+                Log($"Market: içeride {(gm.market.Inside != null ? gm.market.Inside.name : "DEĞİL")}, raf istemi: {gm.interact.Prompt ?? "(yok)"}");
+                yield return Shot("21_market_ici");
+                gm.menu.OpenShelf(sh.category);
+                yield return Wait(0.6f);
+                yield return Shot("22_market_raf");
+                CloseOverlay("Raf");
+                foreach (var it in ShopCatalog.InCategory(sh.category)) { gm.market.AddToBasket(it.id); if (gm.market.basket.Count >= 2) break; }
+                gm.market.AddToBasket("kahve");
+                av.Teleport(mk.cashierSpot, Yaw(mk.cashierPos - mk.cashierSpot));
+                yield return Wait(0.8f);
+                Log($"Kasa istemi: {gm.interact.Prompt ?? "(yok)"}");
+                gm.menu.OpenCheckout();
+                yield return Wait(0.6f);
+                yield return Shot("23_market_kasa");
+                int m0 = gm.profile.money;
+                bool paid = gm.market.Checkout();
+                CloseOverlay("Kasa");
+                Log($"Ödeme: {paid}, para {m0} -> {gm.profile.money}, çantada {gm.profile.inventory.Count} çeşit");
+                float h0 = gm.profile.hunger;
+                if (gm.profile.inventory.Count > 0) gm.market.Eat(gm.profile.inventory[0].id);
+                Log($"Yedi: tokluk {h0:0} -> {gm.profile.hunger:0}");
+                gm.menu.OpenInventory();
+                yield return Wait(0.6f);
+                yield return Shot("24_canta");
+                CloseOverlay("Canta");
+                gm.phone.Open(PhoneUI.Screen.Canta);
+                yield return Wait(0.8f);
+                yield return Shot("25_telefon_canta");
+                gm.phone.Close();
+                av.Teleport(mk.door, 0);
+                yield return Wait(0.5f);
+                av.Teleport(gm.courier.BoxStandPoint, 0);
+                gm.courier.TryMount();
+            }
+            else Log("HATA: içine girilen market yok");
+
+            // --- ev içi, uyku
+            var hi = city.homeInfo;
+            if (hi != null)
+            {
+                gm.HomeSpawn(out var hp, out var hy);
+                gm.player.Teleport(hp, hy);
+                yield return Wait(0.5f);
+                gm.courier.TryDismount();
+                yield return Wait(0.4f);
+                var av = gm.courier.avatar;
+                av.Teleport(hi.door, 0);
+                yield return Wait(0.4f);
+                av.Teleport(hi.laptop, 0);
+                yield return Wait(0.8f);
+                Log($"Ev: bilgisayar istemi: {gm.interact.Prompt ?? "(yok)"}");
+                av.Teleport(hi.bed, 0);
+                yield return Wait(0.8f);
+                Log($"Ev: yatak istemi: {gm.interact.Prompt ?? "(yok)"}");
+                yield return Shot("26_ev_ici");
+                var mid = new Vector3(hi.interior.center.x, hi.floorY + 1.7f, hi.interior.center.y);
+                yield return CamShot("27_ev_ici_genis", new Vector3(hi.interior.xMin + 0.4f, hi.floorY + 2.3f, hi.interior.yMin + 0.4f), mid + Vector3.down * 0.6f, 0.5f, 75f);
+                gm.profile.energy = 30f;
+                gm.menu.OpenSleep();
+                yield return Wait(0.6f);
+                yield return Shot("28_uyku");
+                CloseOverlay("Uyku");
+                av.Teleport(gm.courier.BoxStandPoint, 0);
+                gm.courier.TryMount();
+            }
+
+            // --- motor hasarı ve tamir
+            if (city.mechanics.Count > 0)
+            {
+                var mc = city.mechanics[0];
+                gm.profile.scooterHealth = 6f;
+                gm.player.StopEngine();
+                PlaceNear(mc, 4f);
+                yield return Wait(0.5f);
+                int ok = 0, tried = 0;
+                for (int i = 0; i < 6; i++)
+                {
+                    gm.player.PressStarter();
+                    if (gm.player.Cranking) tried++;
+                    yield return Wait(3.1f);
+                    if (gm.player.EngineOn) ok++;
+                    gm.player.StopEngine();
+                }
+                Log($"Hasarlı motor (%6): {tried} marş denemesinin {ok}'i tuttu (beklenen ~%65; marş ~2.6 sn sürer)");
+                yield return Shot("29_motor_hasar_hud");
+                gm.profile.scooterHealth = 0f;
+                gm.player.PressStarter();
+                yield return Wait(3f);
+                Log($"Arızalı motor (%0) çalıştı mı: {gm.player.EngineOn} (çalışmamalı)");
+                Log("Tamirci istemi: " + (gm.interact.Prompt ?? "(yok)"));
+                gm.profile.money = Mathf.Max(gm.profile.money, 600);
+                Call(gm.interact, "Repair");
+                Log($"Tamirden sonra motor: %{gm.profile.scooterHealth:0}");
+                yield return CamShot("30_tamirci", mc.position + mc.facing * 7f + Vector3.up * 2.4f, mc.position + Vector3.up * 1.5f);
+                gm.player.StartEngineInstant();
+            }
+
+            // --- uyku bastırması
+            gm.profile.energy = 4f;
+            yield return Wait(2.5f);
+            float drowsyMax = 0;
+            for (int i = 0; i < 30; i++) { drowsyMax = Mathf.Max(drowsyMax, gm.needs.Drowsy); yield return Wait(0.1f); }
+            Log($"Uykusuzluk karartması (en yüksek): {drowsyMax:0.00}");
+            yield return Shot("31_uykusuz");
+            gm.profile.energy = 80f;
+            gm.profile.hunger = 80f;
+
+            // --- akşam: masalar ve kalabalık
+            gm.time.SkipTo(19.5f);
+            yield return Wait(2.6f);
+            if (city.restaurants.Count > 1)
+            {
+                var r1 = city.restaurants[1];
+                yield return CamShot("32_aksam_restoran", r1.position + r1.facing * 8f + Vector3.up * 2.6f + Vector3.Cross(Vector3.up, r1.facing) * 3f, r1.position + Vector3.up * 1f);
+            }
+            int peds = 0;
+            foreach (var p in FindObjectsByType<Pedestrian>(FindObjectsSortMode.None)) if (p.gameObject.activeInHierarchy) peds++;
+            Log($"Akşam 19:30 sokaktaki yaya: {peds}, masalarda oturan oranı {TownLife.DinerFraction(19.5f):0.00}");
 
             // --- gece
             gm.time.SkipTo(21.5f);
             yield return Wait(2.5f);
-            Log($"Gece: vardiya {gm.time.CurrentShift}, gölge açık {gm.profile.shadyUnlocked}, gece seviyesi {gm.time.NightLevel:0.00}");
+            Log($"Gece: vardiya {gm.time.CurrentShift}, gölge açık {gm.profile.shadyUnlocked}");
             gm.player.Teleport(RoadGraph.Lane(g.Pos(g.Id(4, 4)), g.Pos(g.Id(4, 5)), 0.3f) + Vector3.up * 0.3f, 0f);
             yield return Wait(1.5f);
-            yield return Shot("08_gece_sehir");
+            yield return Shot("33_gece_sehir");
             yield return MeasureFps("gece");
 
             // --- gece işi ve polis
@@ -251,7 +463,7 @@ namespace Kurye
             var shady = gm.jobs.offers.Find(o => o.IsShady);
             gm.phone.Open(PhoneUI.Screen.Golge);
             yield return Wait(1f);
-            yield return Shot("09_telefon_golge");
+            yield return Shot("34_telefon_golge");
             gm.phone.Close();
             if (shady != null && gm.jobs.Accept(shady))
             {
@@ -259,7 +471,6 @@ namespace Kurye
                 yield return Wait(1f);
                 gm.jobs.Pickup(shady);
                 gm.jobs.PutInBox(shady);
-                Log($"Kaçak paket alındı: {shady.pickup.name} -> {shady.dropoff.name ?? shady.dropoff.Address}, risk {shady.risk}");
                 PoliceCar nearest = null;
                 float best = float.MaxValue;
                 foreach (var c in gm.police.Cars)
@@ -270,7 +481,6 @@ namespace Kurye
                 }
                 if (nearest != null)
                 {
-                    // polisin önünde, aynı yöne bakarak: kovalamaca başlayınca ondan kaçacağız
                     var p = nearest.transform.position + nearest.transform.forward * 16f + Vector3.up * 0.3f;
                     gm.player.Teleport(p, nearest.transform.eulerAngles.y);
                     for (int i = 0; i < 10; i++)
@@ -278,43 +488,28 @@ namespace Kurye
                         yield return Wait(0.5f);
                         if (gm.police.Chasing) break;
                     }
-                    Log($"Polis yakınında: şüphe {gm.police.Suspicion:0}, kovalamaca {gm.police.Chasing}, görüldü {gm.police.PlayerSeen}");
-                    yield return Shot("10_polis");
-                    // kovalamaca sesi: kaçarken sirenler
-                    capture.Begin();
+                    Log($"Polis yakınında: şüphe {gm.police.Suspicion:0}, kovalamaca {gm.police.Chasing}");
+                    yield return Shot("35_polis");
                     GameInput.Override = true;
                     GameInput.OverrideThrottle = 1f;
                     yield return Wait(3f);
-                    int sirens = 0;
-                    foreach (var c in gm.police.Cars)
-                        if (c != null && c.GetComponent<AudioSource>().isPlaying) sirens++;
-                    Log($"Kovalamaca 3. sn: çalan siren {sirens}, kovalamaca {gm.police.Chasing}, hız {gm.player.SpeedKmh:0} km/h");
-                    yield return Wait(3f);
                     GameInput.OverrideThrottle = 0f;
                     GameInput.Override = false;
-                    capture.End(Path.Combine(outDir, "ses_polis.wav"));
                 }
-                else Log("Polis aracı bulunamadı");
             }
             else Log("HATA: gece işi yok veya kabul edilemedi");
 
             // --- menüler
             gm.menu.OpenMap();
             yield return Wait(0.8f);
-            yield return Shot("11_harita");
+            yield return Shot("36_harita");
             gm.mapScreen.Toggle(false);
-            gm.profile.skillPoints += 2;
-            gm.menu.OpenSkills();
-            yield return Wait(0.8f);
-            yield return Shot("12_beceriler");
-            yield return Wait(0.2f);
-            yield return CloseOverlay("Beceriler");
             gm.police.EndChase(true);
             gm.jobs.ConfiscateShady();
             gm.menu.OpenHome();
             yield return Wait(0.8f);
-            yield return Shot("13_ev_garaj");
-            yield return CloseOverlay("Ev");
+            yield return Shot("37_garaj");
+            CloseOverlay("Ev");
 
             Log($"Bitti. Para {gm.profile.money}, seviye {gm.profile.level}, hata sayısı {errors.Count}");
             File.WriteAllText(Path.Combine(outDir, "rapor.txt"), report + "\n---- HATALAR (" + errors.Count + ") ----\n" + string.Join("\n", errors));
@@ -326,11 +521,45 @@ namespace Kurye
 #endif
         }
 
-        IEnumerator CloseOverlay(string name)
+        /// <summary>
+        /// GPS okunu izleyerek sürer (gerçek bir oyuncu gibi): rota kaç kez yeniden hesaplandı, hedefe ne kadar yaklaşıldı,
+        /// rota hesabı ne kadar sürdü.
+        /// </summary>
+        IEnumerator FollowGps(DeliveryJob job, float seconds)
         {
-            var go = GameObject.Find("Menuler/" + name);
-            if (go != null) Destroy(go);
-            yield return null;
+            int rb0 = gm.gps.Rebuilds;
+            float d0 = gm.gps.Distance;
+            double maxMs = 0;
+            float t = 0;
+            GameInput.Override = true;
+            int stuck = 0;
+            var lastPos = gm.player.transform.position;
+            while (t < seconds && gm.gps.Distance > 25f)
+            {
+                var to = gm.gps.NextPoint - gm.player.transform.position;
+                to.y = 0;
+                float ang = Vector3.SignedAngle(gm.player.transform.forward, to, Vector3.up);
+                GameInput.OverrideSteer = Mathf.Clamp(ang / 25f, -1f, 1f);
+                GameInput.OverrideThrottle = Mathf.Abs(ang) > 60f ? 0.35f : 1f;
+                GameInput.OverrideBrake = Mathf.Abs(ang) > 75f && gm.player.SpeedKmh > 18f;
+                maxMs = Math.Max(maxMs, gm.gps.LastBuildMs);
+                t += Time.deltaTime;
+                if (Mathf.FloorToInt(t) != Mathf.FloorToInt(t - Time.deltaTime))
+                {
+                    var p = gm.player.transform.position;
+                    if ((p - lastPos).sqrMagnitude < 1f) { stuck++; if (stuck > 3) { gm.player.ResetToRoad(); stuck = 0; } }
+                    else stuck = 0;
+                    lastPos = p;
+                }
+                yield return null;
+            }
+            GameInput.OverrideThrottle = 0;
+            GameInput.OverrideSteer = 0;
+            GameInput.OverrideBrake = true;
+            yield return Wait(1f);
+            GameInput.OverrideBrake = false;
+            GameInput.Override = false;
+            Log($"GPS takibi: {t:0} sn sürdü, kalan mesafe {d0:0} -> {gm.gps.Distance:0} m, yeniden hesap {gm.gps.Rebuilds - rb0}, en uzun hesap {maxMs:0.000} ms");
         }
 
         IEnumerator MeasureFps(string label)
