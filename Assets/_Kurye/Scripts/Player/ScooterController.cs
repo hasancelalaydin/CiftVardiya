@@ -332,6 +332,9 @@ namespace Kurye
             {
                 speed *= 0.3f;
                 Crashed?.Invoke(impact);
+                // neye çarpıldığı oyun kaydına (Player.log) yazılır: görünmez engel bildirimlerini bulmak için
+                var hitT = c.collider.transform;
+                Debug.Log($"[Carpma] {hitT.name} / {(hitT.parent != null ? hitT.parent.name : "-")} katman {LayerMask.LayerToName(c.collider.gameObject.layer)} konum {transform.position} darbe {impact:0.0}");
                 // motor hasarı: hızlı çarpma daha çok yıpratır (36 km/h ~ %16)
                 var p = Profile;
                 if (p != null)
